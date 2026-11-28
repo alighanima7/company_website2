@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { JSX } from "react";
 
-import { PAGE_TITLES } from "./content";
+import { COPY, PAGE_TITLES } from "./content";
 import { useLocale } from "./locale";
 import { FLAGS } from "./perf/probe";
 import { HomePage } from "./pages/HomePage";
@@ -47,6 +47,20 @@ export function App(): JSX.Element {
 
   return (
     <>
+      {/* Skip link — first in the DOM, so it is the first stop in every
+          route's tab ring. A BUTTON, not an anchor: every route here is a
+          hash fragment, so an href="#main" would be parsed as a route and
+          navigate the app. Moving focus to the <main> landmark directly
+          skips the chrome without touching location.hash. */}
+      <button
+        type="button"
+        className="skip-link"
+        onClick={() => {
+          document.getElementById("main")?.focus();
+        }}
+      >
+        {COPY.skipToContent[locale]}
+      </button>
       {/* ?nocanvas=1 drops the whole 3D layer - the harness baseline. */}
       {!FLAGS.nocanvas && (
         <SceneBoundary>

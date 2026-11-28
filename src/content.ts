@@ -301,6 +301,8 @@ export const COPY = {
   },
   /** Scroll invitation under the Home hero (the depth film's cue). */
   cue: { ar: "مرّر للاستكشاف", en: "Scroll to explore" },
+  /** Keyboard skip link — the first stop in every route's tab ring. */
+  skipToContent: { ar: "تخطَّ إلى المحتوى", en: "Skip to content" },
   /** Shown if the WebGL context is lost and the browser can't restore it. */
   glLost: { ar: "توقّف العرض ثلاثي الأبعاد — اضغط لإعادة التحميل", en: "3D view paused — tap to reload" },
   /** Products showroom UI microcopy (interface text, not product claims). */
@@ -414,6 +416,13 @@ export const NAV: readonly NavItem[] = [
   { route: "support", label: { ar: "الدعم الفني", en: "Support" }, tag: "03" },
   { route: "requests", label: { ar: "الطلبات والعروض", en: "Requests & About" }, tag: "04" },
 ];
+
+/** A route's human name, straight from its nav item: the nav link, the
+ *  Requests page's page-level heading and anything else that needs to name
+ *  a route all read this ONE string, so they can never drift apart. */
+export function routeLabel(route: Route): Bi {
+  return NAV.find((item) => item.route === route)?.label ?? { ar: "", en: "" };
+}
 
 export const PAGE_TITLES: Record<Route, Bi> = {
   home: { ar: "النخلة الأمنية — الرئيسية", en: "ALNAKHLAH SECURITY — Home" },
@@ -699,6 +708,10 @@ export const PRODUCTS_PAGE = {
   /** Scroll invitation + a11y name for the FMC exploded-view track. */
   explodeCue: { ar: "مرّر لتفكيك الجهاز — والعودة تعيد تجميعه", en: "Scroll to take it apart — scroll back to reassemble" },
   viewerLabel: { ar: "عرض ثلاثي الأبعاد تفاعلي يتفكك مع التمرير", en: "Interactive 3D exploded view driven by scroll" },
+  /** Alt text for the baked poster WHEN IT IS THE CONTENT — i.e. the WebGL
+   *  layer failed and the still render is all there is to see. While the
+   *  live canvas is up the poster is pure decoration and keeps alt="". */
+  posterAlt: { ar: "صورة ثلاثية الأبعاد للمنتج", en: "3D product render" },
 } as const;
 
 /* ── Technical Support page ─────────────────────────────────────────── */
@@ -788,8 +801,11 @@ export const FORM = {
   select: { ar: "اختر…", en: "Select…" },
   otherProduct: { ar: "أخرى / غير مدرج", en: "Other / not listed" },
   refLabel: "REF",
-  confirmTicketTitle: { ar: "تم تسجيل التذكرة", en: "Ticket recorded" },
-  confirmRequestTitle: { ar: "تم تسجيل الطلب", en: "Request recorded" },
+  /** Nothing is stored anywhere in this build: the mailto IS the transport,
+   *  so the confirmation says what actually happened — the message is
+   *  composed and waiting to be sent — never that it was "recorded". */
+  confirmTicketTitle: { ar: "تذكرتك جاهزة للإرسال", en: "Your ticket is ready to send" },
+  confirmRequestTitle: { ar: "طلبك جاهز للإرسال", en: "Your request is ready to send" },
   confirmBody: {
     ar: "احتفظ بالمرجع أدناه، ثم أكمل الإرسال عبر البريد ليصل مباشرة إلى الفريق المختص.",
     en: "Keep the reference below, then finish by sending it via email so it lands with the right team.",

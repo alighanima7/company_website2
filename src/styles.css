@@ -207,9 +207,14 @@
   /* Clean-studio light: no scanline texture — unbroken paper canvas. */
   --scan-line: transparent;
   --scan-blend: normal;
-  /* Showroom: the strip's active product name — the one place raw green
-     carries TEXT (UI floor 3.5:1; #198948 on paper = 4.1:1). */
-  --sr-active: #198948;
+  /* Showroom: the active product name in the strip, the "View details"
+     link, and the exploded-label dot + leader line. This token carries
+     TEXT, so it answers to the 4.5:1 body floor — not a UI floor. Raw palm
+     green #198948 only reaches 4.07:1 on paper, so light runs it one step
+     darker: #16793F = 5.00:1 on #F0F6F4. The same step also lifts the
+     leader line (75% opacity over paper) from 2.79:1 to 3.19:1, past the
+     3:1 non-text floor. Dark theme keeps its own glow-green below. */
+  --sr-active: #16793F;
   /* Page canvas color — the label dots' knockout ring. */
   --sr-knockout: #F0F6F4;
   /* Palm-green halo behind the deep-teal display type. */
@@ -425,6 +430,48 @@ a {
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
+}
+
+/* ── Skip link ──────────────────────────────────────────────────────────
+   The first stop in every route's tab ring, and keyboard-only: clipped
+   away until it takes focus (the .sr-only technique), then a BORDERLESS
+   plate in the page's own two colours — no pill, no glass, in keeping with
+   the rest of the chrome, and themed by tokens so both themes are correct
+   (ink on paper 7.26:1 / paper on night 16.79:1). z70 clears the toggles
+   (z40) and the theme veil (z60), so it is visible on every route
+   including the fixed, overflow-hidden showroom. It is a <button> — see
+   App.tsx: an href would be read as a route by the hash router. */
+.skip-link {
+  position: fixed;
+  z-index: 70;
+  top: 0;
+  inset-inline-start: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.skip-link:focus,
+.skip-link:focus-visible {
+  width: auto;
+  height: auto;
+  min-height: 44px;
+  margin: 12px;
+  padding: 12px 18px;
+  overflow: visible;
+  clip-path: none;
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 /* ── Layers ─────────────────────────────────────────────────────────────
@@ -1039,6 +1086,45 @@ html[lang="en"] h1 {
 html[lang="en"] h2 { font-size: clamp(20px, 2.6vw, 36px); }
 html[lang="en"] .home-tail h2,
 html[lang="en"] .page-head h2 { font-size: clamp(25px, 3.2vw, 42px); }
+
+/* ── Promoted headings: level is SEMANTICS, the ramp is DESIGN ──────────
+   Every view owns exactly one <h1>, which meant promoting three headings
+   that were already correctly sized as something else. These rules pin
+   them to the exact type they had before the promotion, so the outline
+   changed and the rendering did not (verified: computed type + box
+   identical across ar/en, both themes, 1920x870→844x390).
+
+   What has to be neutralised, measured rather than guessed:
+   · `h1` brings display:grid, margin-top:26px and a much larger ramp;
+   · `html[lang="en"] h1` (0,1,1) outranks .detail-name (0,1,0), so the
+     English detail name was being sized by the h2 ramp all along;
+   · a promoted h3→h2 would inherit h2's margin-top and line-height, and
+     in English h2's far larger font-size.                               */
+.page-head h1 {
+  display: block;
+  margin-top: 14px;
+  font-size: clamp(30px, 4vw, 50px);
+  line-height: 1.22;
+  letter-spacing: normal;
+}
+/* `html[lang="en"] h1` is (0,1,2) — it outranks `.page-head h1` (0,1,1),
+   so the English pin has to re-state the box metrics too, not just the
+   size (measured: line-height 51.24px -> 45.36px and letter-spacing
+   normal -> -0.84px leaked through on the first attempt). */
+html[lang="en"] .page-head h1 {
+  font-size: clamp(25px, 3.2vw, 42px);
+  line-height: 1.22;
+  letter-spacing: normal;
+}
+h1.detail-name { display: block; }
+html[lang="en"] h1.detail-name {
+  font-size: clamp(20px, 2.6vw, 36px);
+  line-height: 1.2;
+  letter-spacing: normal;
+}
+h2.section-title { margin-top: 0; line-height: var(--lh-body); }
+html[lang="en"] h2.section-title { font-size: clamp(17px, 2vw, 21px); }
+
 h1 .accent {
   background: linear-gradient(100deg, var(--emerald-bright), var(--ice));
   -webkit-background-clip: text;
@@ -1468,6 +1554,12 @@ html[dir="rtl"] .sr-numeral {
 }
 .sr-text .sr-name {
   margin: 0;
+  /* Weight and display are pinned here, not inherited from the tag: the
+     live panel's name is the view's <h1> while the outgoing crossfade
+     ghost is a <p> (one <h1> per view, never two mid-switch), and the two
+     must be pixel-identical. */
+  display: grid;
+  font-weight: 700;
   font-size: clamp(30px, 3.6vw, 56px);
   line-height: 1.25;
   color: var(--heading);
@@ -1548,8 +1640,7 @@ html[lang="en"] .sr-text .sr-name {
   color: var(--sr-active);
   font-weight: 600;
 }
-.sr-link:focus-visible,
-.sr-tab:focus-visible {
+.sr-link:focus-visible {
   outline: none;
   color: var(--focus);
   text-decoration: underline;
@@ -1603,6 +1694,22 @@ html[lang="en"] .sr-text .sr-name {
   text-decoration: underline;
   text-underline-offset: 8px;
   text-decoration-thickness: 2px;
+}
+
+/* Focus LAST, and with the active state named explicitly: .sr-tab.is-active
+   and a bare .sr-tab:focus-visible have identical specificity, so whichever
+   came later won — and `is-active` did, which left a focused active tab
+   painting its ordinary active green with no focus state at all. Focus now
+   recolours to --focus and thickens the underline, so active (green, 2px)
+   and focused (focus colour, 3px) can never be confused. */
+.sr-tab:focus-visible,
+.sr-tab.is-active:focus-visible {
+  outline: none;
+  color: var(--focus);
+  text-decoration: underline;
+  text-decoration-color: var(--focus);
+  text-decoration-thickness: 3px;
+  text-underline-offset: 7px;
 }
 
 /* ── Showroom part labels: the chips, borderless ─────────────────────
@@ -1681,6 +1788,15 @@ body[data-showroom] .callout-spec {
   top: 0;
   display: grid;
   gap: 2px;
+  /* EXPLICIT max-content, because shrink-to-fit cannot do the job here:
+     this box is absolutely positioned inside a zero-width fixed .srx, so
+     the available width is 0 and the used width collapses to the widest
+     item's MIN-content — and .srx-desc's `overflow: hidden` makes its
+     min-content 0. The column was therefore sized by the short mono tag
+     alone (101px) while the English description needed 253px, and every
+     description was ellipsised. max-content sizes to the description and
+     max-width still caps the label. */
+  width: max-content;
   max-width: 260px;
 }
 .srx-tag {
@@ -1865,6 +1981,14 @@ body[data-showroom] .callout-spec {
   }
   .page-detail-phone .detail-name {
     margin-top: 2px;
+    font-size: clamp(22px, 6vw, 30px);
+    line-height: 1.25;
+  }
+  /* The stacked layout owns this heading's size. Now that it is an <h1>,
+     the English pin above (0,2,2) would otherwise outrank the stacked rule
+     (0,2,0) and shrink the name here (measured: 30px -> 20px at 768x1024).
+     Same values, enough specificity to keep them. */
+  html[lang="en"] .page-detail-phone h1.detail-name {
     font-size: clamp(22px, 6vw, 30px);
     line-height: 1.25;
   }
@@ -2608,6 +2732,14 @@ a:focus-visible {
   html[lang="en"] h1 { font-size: clamp(23px, 7vw, 31px); line-height: 1.15; }
   h2 { margin-top: 10px; font-size: clamp(22px, 6.4vw, 29px); line-height: 1.32; }
   html[lang="en"] h2 { font-size: clamp(20px, 5.8vw, 27px); }
+  /* The promoted page title follows the phone h2 metrics it used to have
+     (its font-size clamp is already shared with the desktop rule, so only
+     the box metrics are re-stated here — specificity would otherwise let
+     the desktop pin override this whole block). The English selector is
+     repeated at matching specificity for the same reason: without it the
+     non-media English pin won and the title lost 2.5px of leading. */
+  .page-head h1,
+  html[lang="en"] .page-head h1 { margin-top: 10px; line-height: 1.32; }
   .sub { margin-top: 12px; font-size: 14px; line-height: 1.8; }
   .lead { margin-top: 10px; font-size: 13.5px; line-height: 1.8; }
   .eyebrow { font-size: 11px; padding: 6px 11px; }

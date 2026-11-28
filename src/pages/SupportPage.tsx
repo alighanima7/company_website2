@@ -253,13 +253,15 @@ export function SupportPage(): JSX.Element {
     <div className="page page-doc" ref={root}>
       <header className="page-head">
         <p className="kicker mono reveal">{SUPPORT_PAGE.kicker}</p>
-        <h2 className="reveal">{SUPPORT_PAGE.h2[l]}</h2>
+        {/* The route's one <h1>; the page-title ramp is pinned on
+            .page-head h1 so nothing moves. */}
+        <h1 className="reveal">{SUPPORT_PAGE.h2[l]}</h1>
         <p className="lead reveal">{SUPPORT_PAGE.lead[l]}</p>
       </header>
 
       {/* Direct channels */}
       <section className="doc-section">
-        <h3 className="section-title reveal">{SUPPORT_PAGE.channelsTitle[l]}</h3>
+        <h2 className="section-title reveal">{SUPPORT_PAGE.channelsTitle[l]}</h2>
         <div className="contact reveal">
           <a href={`tel:${CONTACT.phone}`} className="contact-item">
             <span className="mono" dir="ltr">
@@ -284,7 +286,7 @@ export function SupportPage(): JSX.Element {
 
       {/* FAQs */}
       <section className="doc-section">
-        <h3 className="section-title reveal">{SUPPORT_PAGE.faqTitle[l]}</h3>
+        <h2 className="section-title reveal">{SUPPORT_PAGE.faqTitle[l]}</h2>
         <div className="faqs reveal">
           {FAQS.map((faq) => (
             <details className="faq" key={faq.q.en}>
@@ -298,7 +300,7 @@ export function SupportPage(): JSX.Element {
       {/* Ticket form */}
       <section className="doc-section">
         <div className="form-card glass-card reveal">
-          <h3 className="section-title">{SUPPORT_PAGE.formTitle[l]}</h3>
+          <h2 className="section-title">{SUPPORT_PAGE.formTitle[l]}</h2>
           <p className="lead" style={{ marginTop: 4 }}>
             {SUPPORT_PAGE.formLead[l]}
           </p>

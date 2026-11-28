@@ -262,9 +262,12 @@ function ProductDetail({ id }: { id: ProductId }): JSX.Element {
     <>
       {back}
       <p className="kicker mono">{productKicker(product)}</p>
-      <h2 className="detail-name" tabIndex={-1} ref={title}>
+      {/* The product name IS this view's title — one <h1> per view. The
+          type ramp is pinned in styles.css so the level change is
+          semantic only (h1.detail-name). */}
+      <h1 className="detail-name" tabIndex={-1} ref={title}>
         {product.name[l]}
-      </h2>
+      </h1>
       <p className="mono product-tag" dir="ltr">
         {product.tag}
       </p>
@@ -332,9 +335,9 @@ function ProductDetail({ id }: { id: ProductId }): JSX.Element {
           <div className="detail-lede">
             {back}
             <p className="kicker mono">{productKicker(product)}</p>
-            <h2 className="detail-name" tabIndex={-1} ref={title}>
+            <h1 className="detail-name" tabIndex={-1} ref={title}>
               {product.name[l]}
-            </h2>
+            </h1>
             <p className="mono product-tag" dir="ltr">
               {product.tag}
             </p>

@@ -524,43 +524,57 @@ export function ShowroomPage(): JSX.Element {
   const total = VISIBLE_PRODUCTS.length;
   const num = (i: number): string => String(i + 1).padStart(2, "0");
 
-  const textZone = (p: Product, i: number, leaving: boolean): JSX.Element => (
-    <section
-      key={p.id}
-      className={`sr-text${leaving ? " sr-text-out" : " sr-text-in"}`}
-      role="tabpanel"
-      id="sr-panel"
-      aria-labelledby={`sr-tab-${p.id}`}
-      onPointerDown={onFlickDown}
-      onPointerUp={(e) => {
-        onFlickUp(e, true);
-      }}
-    >
-      <p className="sr-index mono" dir="ltr">
-        {num(i)} / {num(total - 1)}
-      </p>
-      <h1 className="sr-name">{p.name[l]}</h1>
-      <p className="sr-tag mono" dir="ltr">
-        {p.tag}
-      </p>
-      <ul className="sr-features">
-        {productFeatures(p).map((f) => (
-          <li key={f.en}>
-            <span className="sr-feature-text">{f[l]}</span>
-          </li>
-        ))}
-      </ul>
-      <div className="sr-ctas">
-        <a className="sr-link sr-link-primary" href={hrefForProduct(p.id)}>
-          {PRODUCTS_PAGE.detailsCta[l]}{" "}
-          <span aria-hidden="true">{isRTL ? "←" : "→"}</span>
-        </a>
-        <a className="sr-link" href={`${hrefFor("requests")}?product=${p.id}`}>
-          {COPY.showroom.quoteCta[l]}
-        </a>
-      </div>
-    </section>
-  );
+  /**
+   * The text zone. The LIVE one is the tabpanel: it alone carries the id,
+   * the tabpanel role and this view's single <h1>. The OUTGOING copy is a
+   * visual ghost for the length of the crossfade — aria-hidden and inert,
+   * with no id (so `sr-panel` is never duplicated mid-switch), no heading
+   * (so two <h1> can never coexist) and no tab-reachable links. The CSS
+   * pins .sr-name's weight and display, so the ghost's <p> renders exactly
+   * like the heading it stands in for.
+   */
+  const textZone = (p: Product, i: number, leaving: boolean): JSX.Element => {
+    const Name = leaving ? "p" : "h1";
+    return (
+      <section
+        key={p.id}
+        className={`sr-text${leaving ? " sr-text-out" : " sr-text-in"}`}
+        id={leaving ? undefined : "sr-panel"}
+        role={leaving ? undefined : "tabpanel"}
+        aria-labelledby={leaving ? undefined : `sr-tab-${p.id}`}
+        aria-hidden={leaving || undefined}
+        inert={leaving}
+        onPointerDown={onFlickDown}
+        onPointerUp={(e) => {
+          onFlickUp(e, true);
+        }}
+      >
+        <p className="sr-index mono" dir="ltr">
+          {num(i)} / {num(total - 1)}
+        </p>
+        <Name className="sr-name">{p.name[l]}</Name>
+        <p className="sr-tag mono" dir="ltr">
+          {p.tag}
+        </p>
+        <ul className="sr-features">
+          {productFeatures(p).map((f) => (
+            <li key={f.en}>
+              <span className="sr-feature-text">{f[l]}</span>
+            </li>
+          ))}
+        </ul>
+        <div className="sr-ctas">
+          <a className="sr-link sr-link-primary" href={hrefForProduct(p.id)}>
+            {PRODUCTS_PAGE.detailsCta[l]}{" "}
+            <span aria-hidden="true">{isRTL ? "←" : "→"}</span>
+          </a>
+          <a className="sr-link" href={`${hrefFor("requests")}?product=${p.id}`}>
+            {COPY.showroom.quoteCta[l]}
+          </a>
+        </div>
+      </section>
+    );
+  };
 
   return (
     <div className="page page-products sr-root" ref={rootRef}>
@@ -569,11 +583,14 @@ export function ShowroomPage(): JSX.Element {
         {num(index)}
       </div>
 
-      {/* Poster: covers every load, stays forever if WebGL is gone. */}
+      {/* Poster: covers every load, stays forever if WebGL is gone. While
+          the live canvas is the experience the poster is a loading veil
+          over it — decorative. Once the 3D layer has failed the poster IS
+          the product view, so it takes a real name. */}
       <img
         className="sr-poster"
         src={posterSrc(selected, mode)}
-        alt=""
+        alt={glFailed ? `${product.name[l]} — ${PRODUCTS_PAGE.posterAlt[l]}` : ""}
         width={1200}
         height={900}
         decoding="async"

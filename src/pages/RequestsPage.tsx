@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
 
-import { ABOUT, DOMAINS, FORM, isVisibleProductId, OFFERS, OFFERS_PAGE, REQUESTS_PAGE, STATS, VISIBLE_PRODUCTS } from "../content";
+import { ABOUT, DOMAINS, FORM, isVisibleProductId, OFFERS, OFFERS_PAGE, REQUESTS_PAGE, routeLabel, STATS, VISIBLE_PRODUCTS } from "../content";
 import { useLocale } from "../locale";
-import type { Locale } from "../locale";
+import type { Bi, Locale } from "../locale";
+import { useHashQuery } from "../router";
 import { Counter } from "../ui/Counter";
 import { emailOk, Field, mailtoHref, makeRef } from "../ui/FormBits";
 import { initReveals } from "../ui/reveal";
@@ -38,39 +39,53 @@ const EMPTY_REQUEST: RequestState = {
   details: "",
 };
 
+/** The seeded first line for a quote request — one function so the effect
+ *  and the "is this still pristine?" test can never disagree. */
+function seedLine(name: Bi, l: Locale): string {
+  return l === "ar" ? `بخصوص: ${name.ar}\n` : `Regarding: ${name.en}\n`;
+}
+
 function RequestForm({ l }: { l: Locale }): JSX.Element {
   const [form, setForm] = useState<RequestState>(EMPTY_REQUEST);
   const [errors, setErrors] = useState<Partial<Record<keyof RequestState, string>>>({});
   const [done, setDone] = useState<{ ref: string; mailto: string } | null>(null);
+  /** Exactly what we last wrote into `details` ourselves. While the field
+   *  still holds it (or is empty) the field is PRISTINE and may be
+   *  re-seeded; the moment it holds the visitor's own text, it is theirs. */
+  const seeded = useRef<string | null>(null);
+  /** Fields the visitor has set by hand — `type` must survive a re-seed. */
+  const touched = useRef(new Set<keyof RequestState>());
 
-  // Quote prefill from the showroom / detail pages: `#/requests-about?product=<id>`
-  // preselects the quote type and seeds the details line — once, on mount,
-  // and only into an untouched form (never over the visitor's own text).
+  // Quote prefill from the showroom / detail pages:
+  // `#/requests-about?product=<id>`. Keyed on the router's hash QUERY, so a
+  // same-route parameter change (another product, Back/Forward) re-seeds
+  // instead of going stale — and on the locale, so an untouched seed
+  // follows a language switch. The rules, in order:
+  //   · the visitor's own text is never overwritten;
+  //   · an empty field, or one still holding our own last seed, is seedable;
+  //   · a missing/unknown parameter changes nothing at all (removing it
+  //     never clears what is in the box).
+  const query = useHashQuery();
   useEffect(() => {
-    const raw = window.location.hash;
-    const qIndex = raw.indexOf("?");
-    if (qIndex === -1) return;
-    const id = new URLSearchParams(raw.slice(qIndex + 1)).get("product");
+    const id = new URLSearchParams(query).get("product");
     if (id === null || !isVisibleProductId(id)) return;
     const product = VISIBLE_PRODUCTS.find((p) => p.id === id);
     if (product === undefined) return;
-    setForm((f) =>
-      f.details === ""
-        ? {
-            ...f,
-            type: "0", // "عرض سعر" / "Quote"
-            details:
-              l === "ar" ? `بخصوص: ${product.name.ar}
-` : `Regarding: ${product.name.en}
-`,
-          }
-        : f,
-    );
-    // Mount-only by design; the locale read is the mount-time one.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const next = seedLine(product.name, l);
+    setForm((f) => {
+      // "empty OR still our own seed" — an emptied box is seedable again,
+      // the visitor's text never is.
+      const pristine = f.details === "" || f.details === seeded.current;
+      if (!pristine) return f;
+      seeded.current = next;
+      // "Quote" is part of the seed, but only while the visitor has not
+      // picked a request type themselves.
+      return touched.current.has("type") ? { ...f, details: next } : { ...f, type: "0", details: next };
+    });
+  }, [query, l]);
 
   const set = (key: keyof RequestState, value: string): void => {
+    touched.current.add(key);
     setForm((f) => ({ ...f, [key]: value }));
     setErrors((e) => ({ ...e, [key]: undefined }));
   };
@@ -289,6 +304,14 @@ export function RequestsPage(): JSX.Element {
 
   return (
     <div className="page page-doc" ref={root}>
+      {/* This route carries three topics, so its page-level name is not any
+          one section's heading: the view's single <h1> is the route's own
+          label, read from the SAME nav string the nav link and the document
+          title use (content.ts routeLabel) so it cannot drift. It is
+          clipped by .sr-only — out of flow, so the grid is untouched — and
+          stays fully readable to assistive tech. */}
+      <h1 className="sr-only">{routeLabel("requests")[l]}</h1>
+
       {/* ── About us ───────────────────────────────────────────────────── */}
       <header className="page-head">
         <p className="kicker mono reveal">{ABOUT.kicker}</p>
@@ -298,15 +321,15 @@ export function RequestsPage(): JSX.Element {
       </header>
 
       <section className="doc-section">
-        <h3 className="section-title reveal">{ABOUT.capsTitle[l]}</h3>
+        <h2 className="section-title reveal">{ABOUT.capsTitle[l]}</h2>
         <div className="stats reveal">
           {STATS.map((stat) => (
             <Counter key={stat.tag} value={stat.value} suffix={stat.suffix} en={stat.tag} ar={stat.label[l]} />
           ))}
         </div>
-        <h3 className="section-title reveal" style={{ marginTop: 26 }}>
+        <h2 className="section-title reveal" style={{ marginTop: 26 }}>
           {ABOUT.domainsTitle[l]}
-        </h3>
+        </h2>
         <div className="chips reveal">
           {DOMAINS.map((d) => (
             <span className="chip" key={d.tag}>
@@ -346,7 +369,7 @@ export function RequestsPage(): JSX.Element {
       <section className="doc-section" id="request-form">
         <div className="form-card glass-card reveal">
           <p className="kicker mono">{REQUESTS_PAGE.kicker}</p>
-          <h3 className="section-title">{REQUESTS_PAGE.h2[l]}</h3>
+          <h2 className="section-title">{REQUESTS_PAGE.h2[l]}</h2>
           <p className="lead" style={{ marginTop: 4 }}>
             {REQUESTS_PAGE.lead[l]}
           </p>

@@ -62,8 +62,16 @@ export function HomePage(): JSX.Element {
             <span className="eyebrow-dot" />
             {BRAND.licenses[0][l]}
           </p>
+          {/* The two lines are grid ROWS, so nothing visual separates them
+              in the DOM: without the explicit space the heading's text
+              serialized as one glued word ("…movementtrack") for copy,
+              indexing and the accessible name. The space lives INSIDE the
+              first span on purpose — a bare text node between the spans
+              would become a third grid item (an extra row), while a
+              trailing space collapses at end-of-line in both directions,
+              so the rendering is byte-identical. */}
           <h1 className="reveal">
-            <span>{BRAND.taglineA[l]}</span>
+            <span>{BRAND.taglineA[l]} </span>
             <span className="accent">{BRAND.taglineB[l]}</span>
           </h1>
           <p className="sub reveal">{BRAND.sub[l]}</p>

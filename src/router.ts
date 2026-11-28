@@ -24,6 +24,10 @@ import type { ProductId } from "./productState";
  *    flipping through six products must not bury the Back button under six
  *    entries — with a manual store commit, because replaceState fires no
  *    hashchange. commit() is the ONE writer both paths share.
+ *  · The hash's QUERY is part of the committed location, so a change that
+ *    touches only the query (`?product=a` → `?product=b` on the requests
+ *    form) still notifies subscribers. Pages read it through
+ *    useHashQuery() instead of snapshotting window.location on mount.
  *  · Unknown or empty hashes resolve to home rather than a 404 view (the
  *    app is a brochure, never a dead end); an unknown PRODUCT segment
  *    resolves to the showroom rather than throwing the visitor out
@@ -47,6 +51,13 @@ interface Location {
   /** `?p=` inside the hash — the showroom's selected product. null means
    *  "no explicit selection" (the showroom shows the lineup's first). */
   readonly showroom: ProductId | null;
+  /** The hash's RAW query string (no leading "?"), for routes that read
+   *  their own parameters — e.g. `?product=` on the requests form. It is
+   *  part of the committed state on purpose: without it a hash-only change
+   *  that touches nothing but the query (…?product=a → …?product=b) was
+   *  identical to the previous Location, commit() bailed out, and no
+   *  subscriber ever heard about it. */
+  readonly query: string;
 }
 
 function parse(hash: string): Location {
@@ -63,6 +74,7 @@ function parse(hash: string): Location {
       route: "products",
       product: null,
       showroom: p !== null && isVisibleProductId(p) ? p : null,
+      query,
     };
   }
   if (path.startsWith(`${ROUTE_PATHS.products}/`)) {
@@ -73,11 +85,16 @@ function parse(hash: string): Location {
       route: "products",
       product: isVisibleProductId(segment) ? segment : null,
       showroom: null,
+      query,
     };
   }
-  if (path === ROUTE_PATHS.support) return { route: "support", product: null, showroom: null };
-  if (path === ROUTE_PATHS.requests) return { route: "requests", product: null, showroom: null };
-  return { route: "home", product: null, showroom: null };
+  if (path === ROUTE_PATHS.support) {
+    return { route: "support", product: null, showroom: null, query };
+  }
+  if (path === ROUTE_PATHS.requests) {
+    return { route: "requests", product: null, showroom: null, query };
+  }
+  return { route: "home", product: null, showroom: null, query };
 }
 
 const listeners = new Set<() => void>();
@@ -85,7 +102,7 @@ const listeners = new Set<() => void>();
 let location: Location =
   typeof window !== "undefined"
     ? parse(window.location.hash)
-    : { route: "home", product: null, showroom: null };
+    : { route: "home", product: null, showroom: null, query: "" };
 
 /** The single store writer — hashchange and setShowroomProduct both land
  *  here, so the two can never disagree about what the URL means. */
@@ -93,7 +110,8 @@ function commit(next: Location): void {
   if (
     next.route === location.route &&
     next.product === location.product &&
-    next.showroom === location.showroom
+    next.showroom === location.showroom &&
+    next.query === location.query
   ) {
     return;
   }
@@ -123,6 +141,13 @@ export function getShowroomProduct(): ProductId | null {
   return location.showroom;
 }
 
+/** The hash's raw query string — the one way a page reads its own
+ *  parameters, so it re-renders when they change instead of snapshotting
+ *  window.location once on mount. */
+export function getHashQuery(): string {
+  return location.query;
+}
+
 /** Imperative navigation (nav bar, in-page CTAs). The hashchange listener
  *  does the store update, so programmatic and browser navigation share one
  *  code path. */
@@ -146,7 +171,11 @@ export function setShowroomProduct(id: ProductId): void {
   if (window.location.hash !== target) {
     history.replaceState(null, "", target);
   }
-  commit({ route: "products", product: null, showroom: id });
+  // Re-parse rather than hand-building the Location: parse() is then the
+  // only thing that decides what a URL means, so this path and the
+  // hashchange path cannot drift (they used to agree by hand, and the
+  // hand-built object had no query field to keep in sync).
+  commit(parse(window.location.hash));
 }
 
 /** href for real <a> elements — middle-click, copy-link and a11y all work. */
@@ -183,4 +212,8 @@ export function useProductParam(): ProductId | null {
 
 export function useShowroomProduct(): ProductId | null {
   return useSyncExternalStore(subscribeRoute, getShowroomProduct);
+}
+
+export function useHashQuery(): string {
+  return useSyncExternalStore(subscribeRoute, getHashQuery);
 }

@@ -504,6 +504,59 @@ a {
   touch-action: pan-y pinch-zoom;
 }
 
+/* ── Flat backdrop: the stage, without the stage ───────────────────────
+   Routes with no 3D never load the three chunk (App mounts Stage behind a
+   dynamic import), so this element is what paints their background — and
+   it also covers the window while that chunk streams in on the way into a
+   3D route. The live canvas is opaque and declared after it, so on a 3D
+   route it is simply painted over.
+
+   It has to be pixel-faithful, because the canvas was never just a flat
+   colour there: the post stack's VIGNETTE darkened the edges behind the
+   DOM. The ramp below is MEASURED off the shipped canvas rather than
+   guessed from the shader — captured per theme with every DOM layer
+   hidden, binned in UV space (where the effect is radial, which is why
+   `ellipse farthest-corner` is the right gradient: its iso-lines are the
+   same family and its 100% sits on the corner, UV 0.7071, at every
+   aspect). Within-bin spread across the whole field was <=3/255, i.e. the
+   model is the effect, not an approximation of it. */
+.stage-flat {
+  background-color: var(--bg);
+  pointer-events: none;
+}
+
+/* The post stack only ever mounts on a fine pointer with motion allowed
+   (see `effectsOn` in Stage.tsx), so ONLY those visitors have ever seen a
+   vignette. Touch and reduced-motion stay flat, exactly as today. */
+@media (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .stage-flat {
+    background-image: radial-gradient(
+      ellipse farthest-corner at 50% 50%,
+      rgba(0, 0, 0, 0) 40%,
+      rgba(0, 0, 0, 0.003) 50%,
+      rgba(0, 0, 0, 0.008) 60%,
+      rgba(0, 0, 0, 0.0146) 70%,
+      rgba(0, 0, 0, 0.0237) 80%,
+      rgba(0, 0, 0, 0.035) 90%,
+      rgba(0, 0, 0, 0.0461) 100%
+    );
+  }
+  :root[data-theme="dark"] .stage-flat {
+    background-image: radial-gradient(
+      ellipse farthest-corner at 50% 50%,
+      rgba(0, 0, 0, 0) 25%,
+      rgba(0, 0, 0, 0.051) 35%,
+      rgba(0, 0, 0, 0.125) 45%,
+      rgba(0, 0, 0, 0.229) 55%,
+      rgba(0, 0, 0, 0.368) 65%,
+      rgba(0, 0, 0, 0.518) 75%,
+      rgba(0, 0, 0, 0.685) 85%,
+      rgba(0, 0, 0, 0.829) 95%,
+      rgba(0, 0, 0, 0.88) 100%
+    );
+  }
+}
+
 main {
   position: relative;
   z-index: 10;

@@ -26,11 +26,8 @@ import {
   ZOOM_MAX,
   ZOOM_MIN,
 } from "../showroom";
-import { clearFmc, preloadFmc } from "../three/FmcDevice";
 import type { FmcId } from "../three/FmcDevice";
 import { useSceneFailed } from "../three/SceneBoundary";
-import { clearSimple, preloadSimple } from "../three/SimpleDevice";
-import { clearTracker, preloadTracker } from "../three/Tracker";
 import { useTheme } from "../theme";
 
 /**
@@ -68,39 +65,6 @@ let suppressNextUpTouch = false;
 function isExplodable(id: ProductId): id is FmcId {
   return id === "fmc130" || id === "fmc920" || id === "galileosky";
 }
-
-const GLB_PRELOAD: Partial<Record<ProductId, () => void>> = {
-  tracker: preloadTracker,
-  fmc130: () => {
-    preloadFmc("fmc130");
-  },
-  fmc920: () => {
-    preloadFmc("fmc920");
-  },
-  galileosky: () => {
-    preloadFmc("galileosky");
-  },
-  galileosky10: () => {
-    preloadSimple("galileosky10");
-  },
-  // city / collar are procedural — nothing to fetch.
-};
-
-const GLB_CLEAR: Partial<Record<ProductId, () => void>> = {
-  tracker: clearTracker,
-  fmc130: () => {
-    clearFmc("fmc130");
-  },
-  fmc920: () => {
-    clearFmc("fmc920");
-  },
-  galileosky: () => {
-    clearFmc("galileosky");
-  },
-  galileosky10: () => {
-    clearSimple("galileosky10");
-  },
-};
 
 function posterSrc(id: ProductId, mode: "light" | "dark"): string {
   return `/posters/${id}-${mode}.webp`;
@@ -439,11 +403,19 @@ export function ShowroomPage(): JSX.Element {
       cancelIdleCallback?: (id: number) => void;
     };
     let cancelled = false;
-    const warm = (): void => {
+    const warm = async (): Promise<void> => {
       // Hard guard: an idle callback that fires AFTER the visitor has left
       // for a detail page must never evict — if they jumped to a product
       // that is not one of this showroom's neighbours, the clear would
       // land on the model the detail page is displaying and re-suspend it.
+      if (cancelled || getProductParam() !== null) return;
+      // The dispatch table lives on the 3D side (it imports the device
+      // components, hence three + drei): importing it statically from here
+      // shipped the whole 3D graph to every route. By the time this runs
+      // the active scene has reported ready, so the module is already in
+      // memory and the await is a cache lookup — but re-check the guards
+      // across it all the same.
+      const cache = await import("../three/glbCache");
       if (cancelled || getProductParam() !== null) return;
       const n = VISIBLE_PRODUCTS.length;
       const keep = new Set<ProductId>();
@@ -453,20 +425,27 @@ export function ShowroomPage(): JSX.Element {
       }
       for (const p of VISIBLE_PRODUCTS) {
         if (keep.has(p.id)) {
-          if (p.id !== selected) GLB_PRELOAD[p.id]?.();
+          if (p.id !== selected) cache.preloadProduct(p.id);
         } else {
-          GLB_CLEAR[p.id]?.();
+          cache.clearProduct(p.id);
         }
       }
     };
     if (typeof w.requestIdleCallback === "function") {
-      const id = w.requestIdleCallback(warm, { timeout: 2500 });
+      const id = w.requestIdleCallback(
+        () => {
+          void warm();
+        },
+        { timeout: 2500 },
+      );
       return () => {
         cancelled = true;
         w.cancelIdleCallback?.(id);
       };
     }
-    const id = window.setTimeout(warm, 800);
+    const id = window.setTimeout(() => {
+      void warm();
+    }, 800);
     return () => {
       cancelled = true;
       window.clearTimeout(id);

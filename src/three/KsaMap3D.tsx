@@ -12,6 +12,7 @@ import { clamp01, lerp, motionState, phase } from "../motion";
 import { FLAGS, timedFrame } from "../perf/probe";
 import { viewport } from "../responsive";
 import { SCENE, useTheme } from "../theme";
+import { blendingOf } from "./blending";
 
 /**
  * The Kingdom as a dark glass slab: the production radar's hand projection
@@ -443,7 +444,7 @@ function KsaMapScene(): JSX.Element {
               {/* light column (additive glow in the dark, solid ink in light) */}
               <mesh position={[0, hub ? 0.85 : 0.55, 0]}>
                 <cylinderGeometry args={[0.016, hub ? 0.07 : 0.05, hub ? 1.7 : 1.1, 10, 1, true]} />
-                <meshBasicMaterial color={color} transparent opacity={P.columnOpacity} blending={P.glowBlending} depthWrite={false} />
+                <meshBasicMaterial color={color} transparent opacity={P.columnOpacity} blending={blendingOf(P.glowBlending)} depthWrite={false} />
               </mesh>
               <mesh position={[0, hub ? 1.74 : 1.14, 0]}>
                 <sphereGeometry args={[hub ? 0.085 : 0.06, 14, 14]} />
@@ -459,7 +460,7 @@ function KsaMapScene(): JSX.Element {
               position={[0, 0.045, 0]}
             >
               <ringGeometry args={[0.3, 0.36, 40]} />
-              <meshBasicMaterial color={color} transparent opacity={0} blending={P.glowBlending} depthWrite={false} />
+              <meshBasicMaterial color={color} transparent opacity={0} blending={blendingOf(P.glowBlending)} depthWrite={false} />
             </mesh>
             {labelsLive && !FLAGS.nohtml && (
               <Html center distanceFactor={11} position={[0, hub ? 1.92 : 1.5, 0]} zIndexRange={[20, 11]}>
@@ -506,7 +507,7 @@ function KsaMapScene(): JSX.Element {
           color={P.scan}
           transparent
           opacity={0}
-          blending={P.glowBlending}
+          blending={blendingOf(P.glowBlending)}
           depthWrite={false}
           side={THREE.DoubleSide}
         />

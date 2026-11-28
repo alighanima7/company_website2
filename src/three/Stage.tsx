@@ -19,7 +19,7 @@ import {
   viewport,
 } from "../responsive";
 import type { ViewportTier } from "../responsive";
-import { getRoute, useProductParam, useRoute } from "../router";
+import { getRoute, routeHas3D, useProductParam, useRoute } from "../router";
 import type { Route } from "../router";
 import { showroomState, useShowroomExplode } from "../showroom";
 import { notifyContextRestored, useGlGeneration } from "./glRecovery";
@@ -50,8 +50,14 @@ const GlProbe = lazy(() => import("../perf/GlProbe"));
  *
  *  · home      → the 3D brand logo floating over the Kingdom map
  *  · products  → the active product showcase (tracker / collar / city)
- *  · support, requests → an empty stage: the themed canvas, fog and
- *    vignette become the page backdrop for pure-DOM content
+ *  · support, requests → nothing is staged, so the render loop PARKS
+ *    (frameloop "demand"): one frame is painted to clear the outgoing
+ *    scene and then the canvas draws nothing at all until a 3D route
+ *    returns. The context, the PMREM environment and the lighting rig
+ *    survive untouched, so resuming is a prop flip rather than a rebuild.
+ *    On those routes the backdrop itself is CSS (.stage-flat in App) —
+ *    which is also all a visitor who never opens a 3D route ever gets,
+ *    since this whole module is behind a dynamic import.
  *
  * The camera glides between per-route poses on a critically-damped ease
  * (the same convergence law the old scroll rig used), with the pointer
@@ -128,6 +134,12 @@ function CameraRig(): null {
   useFrame(timedFrame("frame:camera", (state, dt) => {
     const route = getRoute();
     const pose = POSES[route];
+    // A parked route paints ONE frame, so there is no sequence of frames to
+    // damp across: snap to the pose instead. That lands on exactly where
+    // the continuous damp used to settle (~1s of easing into a stage with
+    // no geometry on it), so the glide back into a 3D route starts from the
+    // same place it always did.
+    const parked = !routeHas3D(route);
     TPOS.set(pose.pos[0], pose.pos[1], pose.pos[2]);
     TLOOK.set(pose.look[0], pose.look[1], pose.look[2]);
 
@@ -174,7 +186,7 @@ function CameraRig(): null {
       TPOS.y -= state.pointer.y * 0.15;
     }
 
-    if (motionState.reduced) {
+    if (motionState.reduced || parked) {
       POS.copy(TPOS);
       LOOK.copy(TLOOK);
     } else {
@@ -290,6 +302,40 @@ function DevGlInfo(): null {
   return null;
 }
 
+/**
+ * The parked canvas's single frame.
+ *
+ * With frameloop "demand" nothing renders unless something asks, so a
+ * route that stages nothing would otherwise keep showing the LAST 3D frame
+ * it drew — the Home logo sitting behind the Support page. This asks for
+ * one frame whenever the parked picture could have changed (entering the
+ * parked state, theme, locale, viewport size), and then stays quiet: zero
+ * rAF callbacks, zero draw calls, until a 3D route flips the loop back on.
+ *
+ * Two frames, one rAF apart: the first clears whatever the outgoing route
+ * left on screen, the second lands after React has finished committing the
+ * scene unmount, so the empty stage is what gets painted either way.
+ */
+function ParkedFrames({ parked }: { parked: boolean }): null {
+  const invalidate = useThree((s) => s.invalidate);
+  const size = useThree((s) => s.size);
+  const mode = useTheme();
+  const locale = useLocale();
+
+  useEffect(() => {
+    if (!parked) return undefined;
+    invalidate();
+    const id = requestAnimationFrame(() => {
+      invalidate();
+    });
+    return () => {
+      cancelAnimationFrame(id);
+    };
+  }, [parked, invalidate, mode, locale, size.width, size.height]);
+
+  return null;
+}
+
 /** Route → scene content. Each branch unmounts WHOLLY on navigation; the
  *  showcases' effects dispose everything they created. */
 function RouteScene(): JSX.Element | null {
@@ -357,6 +403,12 @@ export function Stage(): JSX.Element {
   const locale = useLocale();
   const [glLost, setGlLost] = useState(false);
 
+  /* Routes with no scene park the loop (see ParkedFrames). ?frameloop=demand
+     still wins for the harness, which drives frames by hand. */
+  const route = useRoute();
+  const parked = !routeHas3D(route);
+  const frameloop: "always" | "demand" = FLAGS.demand || parked ? "demand" : "always";
+
   // Bloom/vignette are desktop-only (pointer: fine) — on phones the composer
   // passes alone would eat the 60fps budget. LIVE media queries: a
   // convertible switching modes or an OS reduced-motion toggle takes effect
@@ -422,7 +474,7 @@ export function Stage(): JSX.Element {
         <Canvas
           dpr={dpr}
           shadows={!FLAGS.noshadows}
-          {...(FLAGS.demand ? ({ frameloop: "demand" } as const) : {})}
+          frameloop={frameloop}
           /* Coalesce resize storms: every size change reallocates the
              drawing buffer AND every post-processing render target. The
              stage is also pinned to the LARGE viewport in CSS (100lvh),
@@ -451,6 +503,7 @@ export function Stage(): JSX.Element {
         >
           <StudioEnvironment />
           <CameraRig />
+          <ParkedFrames parked={parked} />
           <DevGlInfo />
 
           {/* Key / rim / fill / hemisphere — per-theme. Daylight gets a crisp

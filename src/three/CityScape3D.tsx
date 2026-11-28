@@ -12,6 +12,7 @@ import { FLAGS, timedFrame } from "../perf/probe";
 import { markStageLoading, markStageReady, showroomState } from "../showroom";
 import { useIsMobile, viewport } from "../responsive";
 import { SCENE, useTheme } from "../theme";
+import { blendingOf } from "./blending";
 
 /**
  * The Smart City platform: a stylized low-poly urban micro-district on a
@@ -274,7 +275,7 @@ export function CityScape3D(): JSX.Element {
         {/* Management ring hovering over the district */}
         <mesh ref={ringRef} rotation={[-Math.PI / 2, 0, 0]} position={[0, 1.95, 0]}>
           <ringGeometry args={[1.55, 1.6, 64]} />
-          <meshBasicMaterial color={P.cityPulse} transparent opacity={0} blending={P.glowBlending} depthWrite={false} side={THREE.DoubleSide} />
+          <meshBasicMaterial color={P.cityPulse} transparent opacity={0} blending={blendingOf(P.glowBlending)} depthWrite={false} side={THREE.DoubleSide} />
         </mesh>
 
         {/* Central IoT hub pylon + node */}

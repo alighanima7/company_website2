@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import * as THREE from "three";
 
 /**
  * Theme system — same contract as the production site, scoped to v2:
@@ -76,6 +75,13 @@ export function useTheme(): ThemeMode {
    instrument (additive blending + bloom); LIGHT is a clean studio under
    a hot white key with real contact shadows and normal blending.       */
 
+/** How a scene's glow quads blend. A plain union, NOT a THREE constant:
+ *  this module is reachable from the DOM shell (ThemeToggle), and a runtime
+ *  `import * as THREE` here pinned the whole three chunk into the main
+ *  bundle — it shipped on Support and Requests, which have no 3D at all.
+ *  src/three/blending.ts maps it to the real constant inside the 3D graph. */
+export type GlowBlending = "normal" | "additive";
+
 export interface ScenePalette {
   readonly canvas: string;
   readonly fog: string;
@@ -151,7 +157,7 @@ export interface ScenePalette {
   readonly arc: string;
   readonly arcWidth: number;
   readonly scan: string;
-  readonly glowBlending: THREE.Blending;
+  readonly glowBlending: GlowBlending;
   readonly columnOpacity: number;
   /** FMC product-stage backdrop glow behind the device (null = flat
    *  canvas). Dark needs it — the black units vanish on the night
@@ -232,7 +238,7 @@ export const SCENE: Record<ThemeMode, ScenePalette> = {
     arc: "#198948",
     arcWidth: 2.4,
     scan: "#198948",
-    glowBlending: THREE.NormalBlending,
+    glowBlending: "normal",
     columnOpacity: 0.95,
     stageGlow: null,
     cityGlassA: "#0a3a22",
@@ -305,7 +311,7 @@ export const SCENE: Record<ThemeMode, ScenePalette> = {
     arc: "#3fd97f",
     arcWidth: 1.6,
     scan: "#7fe3ac",
-    glowBlending: THREE.AdditiveBlending,
+    glowBlending: "additive",
     columnOpacity: 0.7,
     stageGlow: "#1E4450",
     cityGlassA: "#0a3a22",

@@ -43,6 +43,21 @@ export const ROUTE_PATHS: Record<Route, string> = {
   requests: "/requests-about",
 };
 
+/**
+ * Which routes actually stage something in 3D. The others are pure DOM:
+ * the 3D chunk is never fetched for them, and a canvas that is already on
+ * screen parks its render loop instead of drawing an empty scene.
+ *
+ * `products` covers BOTH the showroom and every `#/products/<id>` detail
+ * view — they deliberately report the same route, so one entry here keeps
+ * the single persistent canvas across all of them. Lives in the router
+ * (next to ROUTE_PATHS) because both the DOM shell and the canvas need it
+ * and this module imports nothing from three.
+ */
+export function routeHas3D(route: Route): boolean {
+  return route === "home" || route === "products";
+}
+
 /** The parsed hash: a route plus, for products only, an optional detail
  *  product and an optional showroom selection. */
 interface Location {

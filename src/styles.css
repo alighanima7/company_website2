@@ -1556,11 +1556,159 @@ html[dir="rtl"] .sr-numeral {
   pointer-events: none;
 }
 
+/* ── Explode toggle: the showroom's only real BUTTON ──────────────────
+   Everything else on this route is plain text on the stage; this control
+   performs an action, so it is the one element allowed to look like a
+   control. A translucent green pill: a two-stop fill in the brand green
+   (--cta-rgb is palm green #198948 in light, the glow green #3FD97F in
+   dark), a hairline inner edge, a top sheen and a soft drop shadow.
+
+   The glass is FAKED on purpose — no backdrop-filter, no filter, no
+   will-change anywhere in this block. Those promote a compositing layer
+   directly over the WebGL canvas, which is a live suspect in the
+   intermittent blank-canvas report; gradients and box-shadows composite
+   without one. Pressed is an inset shadow rather than a transform for
+   the same reason (a transform would churn a layer on every mousedown).
+
+   Position is untouched from the text-link version: same insets, same
+   anchor, so the control stays exactly where it sat under the model. */
 .sr-explode {
   position: absolute;
   inset-block-end: 124px;
   inset-inline-end: clamp(16px, 24vw, 420px);
   pointer-events: auto;
+
+  /* Alpha bases: the palette's paper for the sheen, its deep teal (light)
+     / night (dark) for the shade — the same two colours the glass tokens
+     above already blend, expressed as triples so they can carry alpha. */
+  --pill-sheen: 240, 246, 244;
+  --pill-shade: 25, 88, 106;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 9px 18px;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 14.5px;
+  /* Pinned: the body line-height differs per locale (1.85 ar / 1.6 en),
+     which would hand the two locales different pill heights. */
+  line-height: 1.25;
+  font-weight: 600;
+  color: var(--heading);
+  text-decoration: none;
+  cursor: pointer;
+  background-color: transparent;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(var(--cta-rgb), 0.18),
+    rgba(var(--cta-rgb), 0.3)
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(var(--pill-sheen), 0.55),
+    inset 0 0 0 1px rgba(var(--cta-rgb), 0.42),
+    0 1px 2px rgba(var(--pill-shade), 0.14),
+    0 6px 14px rgba(var(--pill-shade), 0.18);
+  transition: background-image 0.14s ease, box-shadow 0.14s ease, color 0.14s ease;
+}
+:root[data-theme="dark"] .sr-explode {
+  --pill-sheen: 240, 246, 244;
+  --pill-shade: 3, 22, 27;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(var(--cta-rgb), 0.14),
+    rgba(var(--cta-rgb), 0.24)
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(var(--pill-sheen), 0.18),
+    inset 0 0 0 1px rgba(var(--cta-rgb), 0.34),
+    0 1px 2px rgba(var(--pill-shade), 0.5),
+    0 6px 16px rgba(var(--pill-shade), 0.45);
+}
+
+/* The +/− indicator as a small inset chip. It is a sibling of the label
+   text inside the flex row, so `direction` alone parks it on the trailing
+   side — left in Arabic, right in English — exactly where bidi used to
+   put it when the sign was part of the string. */
+.sr-explode-sign {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  font-size: 13px;
+  line-height: 1;
+  background-image: linear-gradient(
+    to bottom,
+    rgba(var(--cta-rgb), 0.3),
+    rgba(var(--cta-rgb), 0.44)
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(var(--pill-sheen), 0.4),
+    inset 0 0 0 1px rgba(var(--cta-rgb), 0.5);
+}
+
+/* Hover only where a pointer can actually hover — touch never sticks. */
+@media (hover: hover) and (pointer: fine) {
+  .sr-explode:hover {
+    background-image: linear-gradient(
+      to bottom,
+      rgba(var(--cta-rgb), 0.26),
+      rgba(var(--cta-rgb), 0.4)
+    );
+    box-shadow:
+      inset 0 1px 0 rgba(var(--pill-sheen), 0.65),
+      inset 0 0 0 1px rgba(var(--cta-rgb), 0.55),
+      0 1px 2px rgba(var(--pill-shade), 0.16),
+      0 8px 18px rgba(var(--pill-shade), 0.22);
+  }
+  :root[data-theme="dark"] .sr-explode:hover {
+    background-image: linear-gradient(
+      to bottom,
+      rgba(var(--cta-rgb), 0.2),
+      rgba(var(--cta-rgb), 0.32)
+    );
+    box-shadow:
+      inset 0 1px 0 rgba(var(--pill-sheen), 0.24),
+      inset 0 0 0 1px rgba(var(--cta-rgb), 0.45),
+      0 1px 2px rgba(var(--pill-shade), 0.5),
+      0 8px 20px rgba(var(--pill-shade), 0.5);
+  }
+}
+
+/* Pressed: the sheen goes out and the fill sinks — the pill reads pushed
+   in without a transform. */
+.sr-explode:active {
+  background-image: linear-gradient(
+    to bottom,
+    rgba(var(--cta-rgb), 0.34),
+    rgba(var(--cta-rgb), 0.24)
+  );
+  box-shadow:
+    inset 0 2px 4px rgba(var(--pill-shade), 0.28),
+    inset 0 0 0 1px rgba(var(--cta-rgb), 0.5),
+    0 1px 1px rgba(var(--pill-shade), 0.12);
+}
+:root[data-theme="dark"] .sr-explode:active {
+  box-shadow:
+    inset 0 2px 5px rgba(var(--pill-shade), 0.65),
+    inset 0 0 0 1px rgba(var(--cta-rgb), 0.42),
+    0 1px 1px rgba(var(--pill-shade), 0.4);
+}
+
+/* The site's standard ring, on a token that clears 3:1 in both themes
+   (light #0C3845 11.5:1 on paper, dark #3FD97F 10:1 on the night stage). */
+.sr-explode:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sr-explode { transition: none; }
 }
 
 /* ── Text zone: free-floating copy, no container ─────────────────────── */
@@ -2601,8 +2749,14 @@ a:focus-visible {
   .btn,
   .sr-tab,
   .sr-link,
+  .sr-explode,
   .faq summary {
     touch-action: manipulation;
+  }
+  /* 44px tap floor without inflating the pill on desktop. */
+  .sr-explode {
+    min-height: 44px;
+    padding-inline: 20px;
   }
   .theme-toggle:hover,
   .lang-toggle:hover,

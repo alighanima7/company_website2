@@ -503,6 +503,19 @@ export function ShowroomPage(): JSX.Element {
   const total = VISIBLE_PRODUCTS.length;
   const num = (i: number): string => String(i + 1).padStart(2, "0");
 
+  /** The explode toggle's label, split into its word and its trailing
+   *  sign so the pill can badge the sign. Derived from the SAME content
+   *  string that was rendered whole before — the sign is sliced off the
+   *  end rather than re-authored, so no wording is duplicated here and a
+   *  copy edit upstream still flows through. If the string ever stops
+   *  carrying a sign, `word` is simply the whole label and the badge
+   *  renders the state's sign on its own. */
+  const explodeLabel = ((): { word: string; sign: string } => {
+    const full = exploded ? COPY.showroom.assemble[l] : COPY.showroom.explode[l];
+    const sign = exploded ? "−" : "+";
+    return { word: full.replace(sign, "").trim(), sign };
+  })();
+
   /**
    * The text zone. The LIVE one is the tabpanel: it alone carries the id,
    * the tabpanel role and this view's single <h1>. The OUTGOING copy is a
@@ -598,17 +611,27 @@ export function ShowroomPage(): JSX.Element {
 
       {!glFailed && !hintGone && <p className="sr-hint">{COPY.showroom.rotateHint[l]}</p>}
 
+      {/* The showroom's one real button (everything else here is a text
+          link), so it is the one control that does NOT wear .sr-link: it
+          styles as a glass pill in styles.css instead. The localized label
+          carries its own trailing sign ("Explode +" / "جمّع −"); splitting
+          that sign into its own element lets the pill give it a badge
+          without touching the wording — the text content, and therefore
+          the accessible name, is still exactly the string from content.ts,
+          and bidi still parks the sign on the trailing side in both
+          locales (RTL puts it on the left, as before). */}
       {!glFailed && isExplodable(selected) && (
         <button
           type="button"
-          className="sr-link sr-explode"
+          className="sr-explode"
           aria-pressed={exploded}
           onClick={() => {
             setShowroomExplode(!exploded);
             touchInteract();
           }}
         >
-          {exploded ? COPY.showroom.assemble[l] : COPY.showroom.explode[l]}
+          {explodeLabel.word}{" "}
+          <span className="sr-explode-sign">{explodeLabel.sign}</span>
         </button>
       )}
 

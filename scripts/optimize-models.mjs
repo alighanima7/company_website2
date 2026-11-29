@@ -20,7 +20,16 @@ import { dirname } from "node:path";
 
 import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
-import { dedup, meshopt, prune, simplify, textureCompress, weld } from "@gltf-transform/functions";
+import {
+  dedup,
+  mergeDocuments,
+  meshopt,
+  prune,
+  simplify,
+  textureCompress,
+  unpartition,
+  weld,
+} from "@gltf-transform/functions";
 import { MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
 import sharp from "sharp";
 
@@ -76,6 +85,31 @@ const MODELS = [
     simplifyError: 0.01,
     textureSize: 512,
   },
+  // FMC920 (redesigned): the source ships TWO states as SEPARATE meshes —
+  // an assembled unit and a three-part teardown (lid / board / tray) whose
+  // translated parts measurably do NOT rebuild the closed shell (voxel
+  // registration: 38% coverage — different geometry generations). So this
+  // recipe merges both states into ONE dual-state asset:
+  //   · `assembled` — the closed unit, what every state at explode=0 shows;
+  //   · root.0/1/2 — the teardown parts, parked at COLLAPSED homes (their
+  //     registered best-fit positions INSIDE the unit) so the cross-fade
+  //     opens from within; the runtime's per-part explode vector is the
+  //     exact negation of each collapse offset (FmcDevice CONFIGS).
+  // The exploded source keeps ONE shared 4096 texture set for all three
+  // parts, so the merged result carries 6 textures (2 sets), not 12.
+  {
+    merge: {
+      exploded: "3d_model/FMC920_new/base_high_pbr-2fe7d975.glb",
+      assembled: "3d_model/FMC920_new/base_high_pbr-61c0cc5a.glb",
+      assembledNodeName: "model",
+      collapse: {
+        "root.0": [0.513, -0.583, -0.103], // circuit board → into the housings
+        "root.1": [0.32, -0.998, 0.064], // front housing → onto the unit
+        "root.2": [0.013, -0.02, -0.03], // back tray → already in place
+      },
+    },
+    output: "public/models/fmc920-new.glb",
+  },
 ];
 
 await MeshoptEncoder.ready;
@@ -85,8 +119,54 @@ const io = new NodeIO()
   .registerExtensions(ALL_EXTENSIONS)
   .registerDependencies({ "meshopt.encoder": MeshoptEncoder });
 
-for (const model of MODELS) {
-  const document = await io.read(model.input);
+/** Dual-state merge (see the fmc920-new entry): read the exploded document,
+ *  copy the assembled one into it under a node named `assembled`, fold the
+ *  copied scene into the main scene, park the parts at their collapsed
+ *  homes, and consolidate the two buffers (a GLB allows only one). */
+async function readMerged({ exploded, assembled, assembledNodeName, collapse }) {
+  const document = await io.read(exploded);
+  const donor = await io.read(assembled);
+  for (const node of donor.getRoot().listNodes()) {
+    if (node.getName() === assembledNodeName) node.setName("assembled");
+  }
+  for (const mesh of donor.getRoot().listMeshes()) mesh.setName("assembled");
+  for (const material of donor.getRoot().listMaterials()) material.setName("assembled");
+
+  mergeDocuments(document, donor);
+  const root = document.getRoot();
+  const [scene, ...extras] = root.listScenes();
+  for (const extra of extras) {
+    for (const child of extra.listChildren()) scene.addChild(child);
+    extra.dispose();
+  }
+  root.setDefaultScene(scene);
+
+  for (const node of root.listNodes()) {
+    const home = collapse[node.getName()];
+    if (home !== undefined) node.setTranslation(home);
+  }
+  await document.transform(unpartition());
+  return document;
+}
+
+/** Optional filter: `npm run models -- fmc920-new` bakes only the outputs
+ *  whose path contains an argument. With no argument every model bakes,
+ *  exactly as before. The filter exists so adding ONE model never rewrites
+ *  the others' files — their byte-identity should not have to depend on
+ *  the toolchain being bit-reproducible. */
+const only = process.argv.slice(2).filter((a) => !a.startsWith("-"));
+const selected = only.length === 0 ? MODELS : MODELS.filter((m) => only.some((n) => m.output.includes(n)));
+if (selected.length === 0) {
+  console.error(`No model output matches [${only.join(", ")}]. Outputs:`);
+  for (const m of MODELS) console.error(`  ${m.output}`);
+  process.exit(1);
+}
+if (selected.length < MODELS.length) {
+  console.log(`Baking ${selected.length}/${MODELS.length} models (filter: ${only.join(", ")})`);
+}
+
+for (const model of selected) {
+  const document = model.merge !== undefined ? await readMerged(model.merge) : await io.read(model.input);
 
   if (model.emissive !== undefined) {
     const image = await readFile(model.emissive);
@@ -130,5 +210,6 @@ for (const model of MODELS) {
   await mkdir(dirname(model.output), { recursive: true });
   await io.write(model.output, document);
   const { size } = await import("node:fs").then((fs) => fs.promises.stat(model.output));
-  console.log(`${model.input} → ${model.output} (${(size / 1048576).toFixed(2)} MB)`);
+  const source = model.merge !== undefined ? `${model.merge.exploded} + ${model.merge.assembled}` : model.input;
+  console.log(`${source} → ${model.output} (${(size / 1048576).toFixed(2)} MB)`);
 }

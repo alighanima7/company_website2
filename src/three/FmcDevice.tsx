@@ -195,9 +195,9 @@ const CONFIGS: Record<FmcId, FmcConfig> = {
   // by render). Values below marked [tune] carry step-3 starting guesses.
   "fmc920-new": {
     url: "/models/fmc920-new.glb",
-    span: 2.3, // [tune] the rest bbox includes the nested parts' slight overhang
+    span: 2.2, // [tune] framed on the assembled proxy; matches fmc920's footprint
     explodeScale: 1, // unused: every part carries an explicit offsetVec
-    explodedScale: 0.8, // [tune]
+    explodedScale: 0.9, // [tune] the vertical stack reads small at 0.8
     openYaw: -0.5, // [tune]
     assembledKey: "assembled",
     explodeAxis: "y",
@@ -378,7 +378,21 @@ function FmcModel({
 
   // ── Auto-centering + scale normalization (Box3 on mount) ──────────────
   const norm = useMemo(() => {
-    const box = new THREE.Box3().setFromObject(gltf.scene);
+    // Dual-state models frame on the ASSEMBLED proxy alone. Box3 ignores
+    // visibility, so the whole-scene box would include the teardown parts
+    // parked (hidden) inside the unit — their slight overhang inflated the
+    // box ~6% and pulled its center sideways, which rendered the resting
+    // unit small and off-center. Products without assembledKey keep the
+    // whole-scene box, byte-identically.
+    let target: THREE.Object3D = gltf.scene;
+    if (cfg.assembledKey !== undefined) {
+      gltf.scene.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh === true && partKey(obj.name) === cfg.assembledKey) {
+          target = obj;
+        }
+      });
+    }
+    const box = new THREE.Box3().setFromObject(target);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     const scale = cfg.span / Math.max(size.x, size.y, size.z, 1e-4);

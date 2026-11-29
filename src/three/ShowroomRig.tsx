@@ -161,6 +161,13 @@ function LabelProjector(): null {
       rg.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
         if (mesh.isMesh !== true) return;
+        // Invisible meshes neither occlude nor shape the silhouette: the
+        // dual-state models keep their hidden state's meshes mounted
+        // (fmc920-new's assembled proxy sits exactly where the back tray
+        // rests), and counting those rects hid real labels behind a mesh
+        // that is not on screen. No other product hides meshes, so this
+        // changes nothing for them.
+        if (mesh.visible === false) return;
         const mat = mesh.material as THREE.Material | THREE.Material[];
         const type = Array.isArray(mat) ? mat[0]?.type : mat.type;
         if (type !== "MeshStandardMaterial" && type !== "MeshPhysicalMaterial") return;

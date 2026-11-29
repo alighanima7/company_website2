@@ -29,8 +29,8 @@ const STAGE_EXIT_PX = 40;
 
 /** Products whose GLB ships a real part split — these get the pinned
  *  stage + runway teardown. Everything else is a plain document. */
-function hasTeardown(id: ProductId): id is "fmc130" | "fmc920" | "galileosky" {
-  return id === "fmc130" || id === "fmc920" || id === "galileosky";
+function hasTeardown(id: ProductId): id is "fmc130" | "fmc920" | "fmc920-new" | "galileosky" {
+  return id === "fmc130" || id === "fmc920" || id === "fmc920-new" || id === "galileosky";
 }
 
 /**

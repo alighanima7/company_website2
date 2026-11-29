@@ -18,6 +18,7 @@ export const PRODUCT_IDS = [
   "city",
   "fmc130",
   "fmc920",
+  "fmc920-new",
   "galileosky",
   "galileosky10",
 ] as const;

@@ -27,6 +27,9 @@ const PRELOAD: Partial<Record<ProductId, () => void>> = {
   fmc920: () => {
     preloadFmc("fmc920");
   },
+  "fmc920-new": () => {
+    preloadFmc("fmc920-new");
+  },
   galileosky: () => {
     preloadFmc("galileosky");
   },
@@ -42,6 +45,9 @@ const CLEAR: Partial<Record<ProductId, () => void>> = {
   },
   fmc920: () => {
     clearFmc("fmc920");
+  },
+  "fmc920-new": () => {
+    clearFmc("fmc920-new");
   },
   galileosky: () => {
     clearFmc("galileosky");

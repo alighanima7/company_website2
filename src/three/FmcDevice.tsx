@@ -4,7 +4,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 import * as THREE from "three";
 
-import { FMC130_CALLOUTS, FMC920_CALLOUTS, GALILEOSKY_CALLOUTS } from "../content";
+import { FMC130_CALLOUTS, FMC920_CALLOUTS, FMC920NEW_CALLOUTS, GALILEOSKY_CALLOUTS } from "../content";
 import type { PartCallout } from "../content";
 import { getLocale, useLocale } from "../locale";
 import { dampK, lerp, motionState, phase } from "../motion";
@@ -53,7 +53,7 @@ import { SCENE, useTheme } from "../theme";
  *  carries any product whose GLB ships a real part split, not just the
  *  FMC pair. Products with a single merged mesh use SimpleDevice instead;
  *  this component never fakes a teardown. */
-export type FmcId = "fmc130" | "fmc920" | "galileosky";
+export type FmcId = "fmc130" | "fmc920" | "fmc920-new" | "galileosky";
 
 /** Engine axis the parts separate along (the devices' front/back). */
 const EXPLODE_AXIS: "x" | "y" | "z" = "z";
@@ -75,6 +75,12 @@ interface FmcPartSpec {
   readonly labelAt?: readonly [number, number, number];
   /** Per-part travel trim on the shared explode distance. */
   readonly travel?: number;
+  /** Explicit explode travel VECTOR (source units), overriding the axis
+   *  formula entirely. Dual-state models use it: their parts return to an
+   *  authored teardown arrangement (fmc920-new's vectors are the exact
+   *  negations of the pipeline's collapse offsets — see the model's entry
+   *  in scripts/optimize-models.mjs), not a spread along one axis. */
+  readonly offsetVec?: readonly [number, number, number];
 }
 
 interface FmcConfig {
@@ -96,6 +102,15 @@ interface FmcConfig {
    *  the other side horizontally but stays on +Z, so the same face must
    *  front the viewer in both locales. */
   readonly baseYaw?: number;
+  /** DUAL-STATE mode: node key (partKey convention) of the ASSEMBLED
+   *  proxy mesh. The source ships the closed unit and the teardown as
+   *  SEPARATE geometry (translating the parts measurably cannot rebuild
+   *  the closed shell), so at explode 0 the proxy alone is visible and a
+   *  short cross-fade swaps it for the parts as the teardown opens. */
+  readonly assembledKey?: string;
+  /** Axis the axis-formula parts separate along (default EXPLODE_AXIS).
+   *  fmc920-new's teardown is authored as a vertical stack — "y". */
+  readonly explodeAxis?: "x" | "y" | "z";
   readonly callouts: readonly PartCallout[];
   /** Node name (sanitized: lowercase alphanumerics — three.js strips the
    *  dots from "root.0.refined") → part behavior. */
@@ -171,6 +186,28 @@ const CONFIGS: Record<FmcId, FmcConfig> = {
       root3: { travel: 0.45 },
     },
   },
+  // FMC920 (redesigned) — the first DUAL-STATE model: `assembled` is the
+  // closed unit the resting view shows; root0/1/2 are the real teardown
+  // layers (front housing / circuit board / back tray + harness), parked by
+  // the pipeline at their registered positions INSIDE the unit. Each
+  // offsetVec is the exact negation of that collapse offset, so full
+  // explode reproduces the artist's authored stack byte-for-byte (verified
+  // by render). Values below marked [tune] carry step-3 starting guesses.
+  "fmc920-new": {
+    url: "/models/fmc920-new.glb",
+    span: 2.3, // [tune] the rest bbox includes the nested parts' slight overhang
+    explodeScale: 1, // unused: every part carries an explicit offsetVec
+    explodedScale: 0.8, // [tune]
+    openYaw: -0.5, // [tune]
+    assembledKey: "assembled",
+    explodeAxis: "y",
+    callouts: FMC920NEW_CALLOUTS,
+    parts: {
+      root0: { callout: "f920n-board", labelAt: [1.4, 0, 0.2], offsetVec: [-0.513, 0.583, 0.103] },
+      root1: { callout: "f920n-front", labelAt: [-0.3, 1.1, 0.3], offsetVec: [-0.32, 0.998, -0.064] },
+      root2: { callout: "f920n-back", labelAt: [-1.3, -0.9, 0.1], offsetVec: [-0.013, 0.02, 0.03] },
+    },
+  },
 };
 
 /** Warm ONE GLB — the browse sequence calls this as a device's segment
@@ -199,12 +236,22 @@ interface PartState {
   readonly node: THREE.Object3D;
   /** Authored local position — the assembled pose this part returns to. */
   readonly home: THREE.Vector3;
-  /** Full-explosion travel along EXPLODE_AXIS, in source units. */
+  /** Full-explosion travel along the config's explode axis, source units. */
   readonly offset: number;
+  /** Explicit travel vector (source units) — overrides `offset` entirely. */
+  readonly vec?: THREE.Vector3;
   /** Stagger window [start, end] on the 0..1 explode progress. */
   readonly window: readonly [number, number];
   /** Chip content + anchor (normalized space), when this part narrates. */
   readonly chip?: { readonly callout: PartCallout; readonly at: readonly [number, number, number] };
+}
+
+/** The parts memo's result: the travelling parts, the dual-state assembled
+ *  proxy (null outside dual-state mode) and the resolved explode axis. */
+interface PartTable {
+  readonly list: readonly PartState[];
+  readonly assembled: THREE.Object3D | null;
+  readonly axis: "x" | "y" | "z";
 }
 
 /** Soft radial backdrop behind the device — SCENE.stageGlow decides per
@@ -349,13 +396,21 @@ function FmcModel({
      separation), a stagger window ranked outermost-first, and its chip
      anchor at the exploded position. Computed ONCE per load: the loader
      cache is cleared on unmount, so the scene always arrives assembled. */
-  const parts = useMemo<readonly PartState[]>(() => {
-    const axis = EXPLODE_AXIS;
+  const { list: parts, assembled, axis } = useMemo<PartTable>(() => {
+    const axis = cfg.explodeAxis ?? EXPLODE_AXIS;
     const half = Math.max((axis === "x" ? norm.size.x : axis === "y" ? norm.size.y : norm.size.z) / 2, 1e-4);
     const depth = half * 2;
     const meshes: THREE.Object3D[] = [];
+    let assembledNode: THREE.Object3D | null = null;
     gltf.scene.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh === true) meshes.push(obj);
+      if ((obj as THREE.Mesh).isMesh !== true) return;
+      // Dual-state: the assembled proxy never travels — it is the thing
+      // the parts cross-fade against, so it stays out of the part table.
+      if (cfg.assembledKey !== undefined && partKey(obj.name) === cfg.assembledKey) {
+        assembledNode = obj;
+        return;
+      }
+      meshes.push(obj);
     });
 
     const raw = meshes.map((node) => {
@@ -365,15 +420,20 @@ function FmcModel({
       const spec = cfg.parts[partKey(node.name)];
       const sign = rel === 0 ? 1 : Math.sign(rel);
       const travel = spec?.travel ?? 1;
+      const vec = spec?.offsetVec;
       const offset =
-        (rel / half) * EXPLODE_DISTANCE * depth * cfg.explodeScale * travel +
-        sign * EXPLODE_MIN_SEP * depth * cfg.explodeScale * travel;
-      return { node, center, spec, offset };
+        vec !== undefined
+          ? 0
+          : (rel / half) * EXPLODE_DISTANCE * depth * cfg.explodeScale * travel +
+            sign * EXPLODE_MIN_SEP * depth * cfg.explodeScale * travel;
+      return { node, center, spec, offset, vec };
     });
 
     // Outermost parts open first; inner ones follow — layered, not rigid.
-    const order = [...raw].sort((a, b) => Math.abs(b.offset) - Math.abs(a.offset));
-    return raw.map((r) => {
+    const magnitude = (r: (typeof raw)[number]): number =>
+      r.vec !== undefined ? Math.hypot(r.vec[0], r.vec[1], r.vec[2]) : Math.abs(r.offset);
+    const order = [...raw].sort((a, b) => magnitude(b) - magnitude(a));
+    const list = raw.map((r) => {
       const rank = order.indexOf(r);
       const start = 0.04 + rank * EXPLODE_STAGGER;
       const callout =
@@ -382,11 +442,18 @@ function FmcModel({
         .copy(r.center)
         .sub(norm.center)
         .multiplyScalar(norm.scale);
-      exploded[EXPLODE_AXIS] += r.offset * norm.scale;
+      if (r.vec !== undefined) {
+        exploded.x += r.vec[0] * norm.scale;
+        exploded.y += r.vec[1] * norm.scale;
+        exploded.z += r.vec[2] * norm.scale;
+      } else {
+        exploded[axis] += r.offset * norm.scale;
+      }
       return {
         node: r.node,
         home: r.node.position.clone(),
         offset: r.offset,
+        ...(r.vec !== undefined ? { vec: new THREE.Vector3(r.vec[0], r.vec[1], r.vec[2]) } : {}),
         window: [start, Math.min(start + 0.72, 0.98)] as const,
         ...(callout !== undefined && r.spec?.labelAt !== undefined
           ? {
@@ -402,6 +469,7 @@ function FmcModel({
           : {}),
       };
     });
+    return { list, assembled: assembledNode, axis };
   }, [gltf.scene, cfg, norm]);
 
   // Showroom label registry (controlled mode only): DATA-DRIVEN anchors —
@@ -485,6 +553,26 @@ function FmcModel({
     };
   }, [originals, themed]);
 
+  /* Dual-state only: the themed clones split into the assembled proxy's
+     materials and the parts' (disjoint by construction — the two states
+     ship separate material sets), so the frame loop can cross-fade their
+     opacity without touching any other product's path. */
+  const fadeMats = useMemo(() => {
+    if (assembled === null) return null;
+    const under = new Set<THREE.Object3D>();
+    assembled.traverse((o) => {
+      under.add(o);
+    });
+    const assembledMats = new Set<THREE.Material>();
+    const partMats = new Set<THREE.Material>();
+    originals.forEach((source, mesh) => {
+      const clone = themed.get(source);
+      if (clone === undefined) return;
+      (under.has(mesh) ? assembledMats : partMats).add(clone);
+    });
+    return { assembled: [...assembledMats], parts: [...partMats] };
+  }, [assembled, originals, themed]);
+
   // ── Unmount teardown: everything the GLB brought in goes back out ─────
   // Geometries + source materials + their textures, then the loader cache
   // entry, so the next mount (product switch back, or a route return)
@@ -544,11 +632,33 @@ function FmcModel({
     }
 
     // Parts: authored home + travel·phase — exact reassembly at 0 by
-    // construction, whatever path the scroll took.
+    // construction, whatever path the scroll took. Vector parts travel
+    // their authored offsetVec; the rest spread along the config's axis.
     for (const p of parts) {
       const k = phase(explode, p.window[0], p.window[1]);
       p.node.position.copy(p.home);
-      p.node.position[EXPLODE_AXIS] += p.offset * k;
+      if (p.vec !== undefined) p.node.position.addScaledVector(p.vec, k);
+      else p.node.position[axis] += p.offset * k;
+    }
+
+    // Dual-state cross-fade: the closed proxy dissolves as the teardown
+    // opens, and returns on the way down. The visibility gates keep BOTH
+    // resting states fully opaque — `transparent` is only on mid-blend,
+    // so neither end state pays transparency sorting. Reduced motion
+    // arrives here with a jumped `explode`, making this an instant swap.
+    if (assembled !== null && fadeMats !== null) {
+      const openK = phase(explode, 0.04, 0.3);
+      const blending = openK > 0.002 && openK < 0.998;
+      assembled.visible = openK < 0.998;
+      for (const p of parts) p.node.visible = openK > 0.002;
+      for (const m of fadeMats.assembled) {
+        m.opacity = 1 - openK;
+        m.transparent = blending;
+      }
+      for (const m of fadeMats.parts) {
+        m.opacity = openK;
+        m.transparent = blending;
+      }
     }
 
     const g = group.current;

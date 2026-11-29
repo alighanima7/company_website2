@@ -63,7 +63,7 @@ let suppressNextUpTouch = false;
 /* ── Per-product wiring ───────────────────────────────────────────────── */
 
 function isExplodable(id: ProductId): id is FmcId {
-  return id === "fmc130" || id === "fmc920" || id === "galileosky";
+  return id === "fmc130" || id === "fmc920" || id === "fmc920-new" || id === "galileosky";
 }
 
 function posterSrc(id: ProductId, mode: "light" | "dark"): string {

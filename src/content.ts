@@ -505,6 +505,34 @@ export const FMC920_CALLOUTS: readonly PartCallout[] = [
   },
 ];
 
+/** FMC920 (redesigned) — the dual-state asset baked from 3d_model/FMC920_new:
+ *  a closed `assembled` mesh plus a REAL three-layer teardown (front housing
+ *  with the device label plate, the main circuit board, the sealed back
+ *  housing carrying the power harness — all three visible in the source
+ *  renders, no invented component names). Only three layers exist, so the
+ *  labels narrate layers, not components; every spec is [TODO] until the
+ *  content owner supplies real figures. */
+export const FMC920NEW_CALLOUTS: readonly PartCallout[] = [
+  {
+    id: "f920n-front",
+    tag: "FRONT HOUSING",
+    desc: { ar: "الغطاء الأمامي — يحمل لوحة بيانات الجهاز", en: "Front housing — carries the device label plate" },
+    spec: "[TODO] SPEC",
+  },
+  {
+    id: "f920n-board",
+    tag: "CIRCUIT BOARD",
+    desc: { ar: "اللوحة الإلكترونية الرئيسية", en: "The main circuit board" },
+    spec: "[TODO] SPEC",
+  },
+  {
+    id: "f920n-back",
+    tag: "BACK HOUSING",
+    desc: { ar: "الغطاء الخلفي مع ضفيرة التوصيل", en: "Back housing with the power harness" },
+    spec: "[TODO] SPEC",
+  },
+];
+
 /** Galileosky — the GLB ships SIX mesh nodes, but they are three distinct
  *  things: one main housing, four identical fittings on one end face, and
  *  a single fitting on the opposite end. All six separate in the exploded
@@ -637,6 +665,21 @@ export const PRODUCTS: readonly Product[] = [
       en: "[TODO] Short introduction for the FMC920 tracker — scroll to unplug the unit from its install harness.",
     },
     callouts: FMC920_CALLOUTS,
+  },
+  {
+    // The redesigned FMC920 — an ADDITIONAL product beside the original
+    // (which stays exactly as it is). Its GLB carries BOTH states: the
+    // closed unit plus the three-layer teardown, cross-faded by the
+    // explode toggle (FmcDevice's dual-state mode).
+    id: "fmc920-new",
+    name: { ar: "جهاز FMC920 الجديد", en: "FMC920 Tracker (new)" },
+    tag: "[TODO] TAG LINE",
+    kickerLabel: "[TODO] FMC920 NEW",
+    blurb: {
+      ar: "[TODO] وصف تعريفي قصير لجهاز FMC920 الجديد — مرّر للأسفل لتفكيك الجهاز قطعةً قطعة.",
+      en: "[TODO] Short introduction for the new FMC920 — scroll to take the unit apart piece by piece.",
+    },
+    callouts: FMC920NEW_CALLOUTS,
   },
   {
     id: "galileosky",

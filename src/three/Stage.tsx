@@ -374,7 +374,12 @@ function RouteScene(): JSX.Element | null {
     else if (product === "city") scene = <CityScape3D key={key} />;
     else if (product === "galileosky10")
       scene = <SimpleDevice key={key} id={product} stageGlow={inDetail} />;
-    else if (product === "fmc130" || product === "fmc920" || product === "galileosky") {
+    else if (
+      product === "fmc130" ||
+      product === "fmc920" ||
+      product === "fmc920-new" ||
+      product === "galileosky"
+    ) {
       // Detail: chips + in-scene glow, explode from the runway scrub.
       // Showroom: no chips (the rig's borderless label system narrates),
       // no in-scene glow (the rig's camera-facing halo replaces it), and

@@ -62,6 +62,11 @@ npm install
 npm run dev        # http://localhost:4321
 npm run build      # typecheck + production build to dist/
 npm run preview    # serve the production build on :4322
+
+npm run models     # bake 3d_model/ exports -> public/models/
+npm run video      # bake the hero clip  -> public/media/   (see below)
+npm run posters    # render product posters -> public/posters/
+npm run check:launch
 ```
 
 ## The experience
@@ -145,6 +150,56 @@ Vercel preview for phone testing.
 
 Build command: `npm run build` · Output directory: `dist`
 
+## Hero media and the `HERO_MEDIA` switch
+
+The Home hero composites a looping night-control-room clip behind the 3D brand
+mark. The media is built by `npm run video` from `3d_model/background.mp4`
+into `public/media/` (an H.264 MP4 plus a WebP poster, ~490 kB together).
+
+**The clip currently in `3d_model/` carries a third-party generator watermark,
+so it is NOT for public release.** The site auto-deploys from `main`, so two
+independent locks keep it out of production — either one is sufficient:
+
+1. **`public/media/` is gitignored.** The bytes never enter the repo, so a
+   Cloudflare Pages build from a clean clone has nothing to copy.
+2. **`HERO_MEDIA` defaults to OFF.** The switch is read from `.env.local`
+   (also gitignored) by `vite.config.ts` and injected as a `define`, so a
+   literal `false` lets the bundler **dead-code-eliminate** the media branch:
+   the committed build contains no `/media/` reference at all.
+
+With the switch off the hero renders its **CSS plate** — a complete, shippable
+composition carrying the 3D logo on the identical anchor. The video is purely
+an upgrade, and at runtime a 404 on either file falls back to the same plate.
+
+To enable it locally, create a one-line `.env.local`:
+
+```
+HERO_MEDIA=1
+```
+
+`npm run build` prints which state it used, and `npm run check:launch` step 7
+**fails** if a build references `/media/` without shipping the files — which is
+also how you would find out that the dead-code elimination had stopped working.
+
+### Replacing the clip with a licensed export
+
+1. Drop the clean export at `3d_model/background.mp4` (same path).
+2. `npm run video` — re-bakes the loop and the poster. A source ≥1080p also
+   emits the `hero-1920` / `hero-1280` tiers; a smaller source stays at its
+   native size rather than upscaling.
+3. `npm run video -- --measure` — re-fits the holographic platform's rim
+   ellipse and prints a paste-ready constants block for `src/heroAnchor.ts`.
+   Only needed if the new clip's framing differs.
+4. Delete the **`public/media/`** line from `.gitignore` (keep `.env*.local`
+   ignored — that is the switch's home, not a launch toggle), then commit the
+   media and set `HERO_MEDIA=1` in the deployment environment.
+5. `npm run check:launch` must still report PASS.
+
+**The watermark is never removed, blurred, cropped out or covered.** The
+pipeline treats the current file as unshippable rather than editing it. (For
+the record, the current clip carries two generator marks: a "Lumina" wordmark
+at bottom-right and an "AI" badge at top-left.)
+
 ## The four files that control deployment
 
 | File | Read by | Controls |
@@ -175,7 +230,7 @@ hash.
 | `/assets/*` | `max-age=31536000, immutable` | Vite content-hashes these — a change means a new filename, so there is no staleness risk |
 | `/`, `/index.html`, `/404.html` | `max-age=0, must-revalidate` | the shell is the only file that knows the current asset hashes |
 | `/fonts/*` | `max-age=2592000` + `ACAO: *` | unhashed but stable; ACAO keeps the `crossorigin` preloads clean |
-| `/models/*`, `/posters/*`, `/images/*`, `/brand/*`, favicons, `og.jpg` | `max-age=86400, stale-while-revalidate=86400` | unhashed **and** expected to be replaced |
+| `/models/*`, `/posters/*`, `/images/*`, `/brand/*`, `/media/*`, favicons, `og.jpg` | `max-age=86400, stale-while-revalidate=86400` | unhashed **and** expected to be replaced |
 
 **The trade-off on that last row:** after replacing a model or poster, a
 *returning* visitor can keep the old file for up to 24 h, and in the worst

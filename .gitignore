@@ -10,3 +10,14 @@ build/
 # Raw 3D source exports (40–46MB each) — the optimized web asset lives at
 # public/models/tracker.glb; keep the originals out of the repo history.
 3d_model/
+
+# Local-only build switches (HERO_MEDIA - see vite.config.ts). Never committed:
+# this is one half of what keeps the watermarked hero clip out of production.
+.env*.local
+
+# Generated hero media (npm run video). GITIGNORED while the source clip at
+# 3d_model/background.mp4 carries a third-party generator watermark and is
+# therefore NOT for public release - the site auto-deploys from main.
+# DELETE THE "public/media/" LINE BELOW once a clean, licensed clip is in
+# place and `npm run video` has been re-run. Keep .env*.local ignored always.
+public/media/

@@ -20,12 +20,17 @@
  *      index.html, which changes its SHA-256 and silently invalidates
  *      script-src. Under Report-Only that is a console warning; once the
  *      CSP is enforcing it is a blank page.
+ *   3. HERO MEDIA REFERENCED BUT NOT SHIPPED — the hero video lives in the
+ *      gitignored public/media/ and is gated behind HERO_MEDIA (see
+ *      vite.config.ts). A build that references /media/ without carrying
+ *      the files would 404 in production, which is also the signal that the
+ *      flag's dead-code elimination has stopped working.
  *
  * public/404.html is deliberately NOT checked: a 404 is never indexable, so
  * its noindex meta is permanent and independent of the launch flag.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 
 const problems = [];
 const notes = [];
@@ -274,6 +279,47 @@ if (!existsSync("dist")) {
 
   if (existsSync("dist/404.html")) ok("dist/404.html was copied");
   else fail("dist/404.html missing - unknown paths would fall back to the host's default page");
+}
+
+/* ── 7. Hero media: reference vs payload ───────────────────────────────────
+   The watermarked hero clip must never ship. public/media/ is gitignored and
+   HERO_MEDIA defaults to OFF, which (via a literal-false `define`) leaves the
+   committed bundle with no /media/ reference at all. This asserts the two
+   halves agree: every /media/ URL the build emits must have a file behind it. */
+console.log(`
+[7] hero media  (HERO_MEDIA build switch)`);
+if (!existsSync("dist")) {
+  note("no dist/ - build first to check the hero media invariant too");
+} else {
+  const scanned = ["dist/index.html"];
+  if (existsSync("dist/assets")) {
+    for (const f of readdirSync("dist/assets")) {
+      if (f.endsWith(".js") || f.endsWith(".css")) scanned.push(`dist/assets/${f}`);
+    }
+  }
+  const referenced = new Set();
+  for (const file of scanned) {
+    for (const m of (read(file) ?? "").matchAll(/\/media\/[A-Za-z0-9._-]+/g)) referenced.add(m[0]);
+  }
+  const missing = [...referenced].filter((url) => !existsSync(`dist${url}`));
+  const hasPayload = existsSync("dist/media");
+
+  if (referenced.size === 0 && !hasPayload) {
+    ok("no /media/ reference and no dist/media - the deployable HERO_MEDIA=OFF build");
+  } else if (missing.length > 0) {
+    fail(
+      `the build references ${String(missing.length)} hero media file(s) that dist/ does not carry: ` +
+        `${missing.join(", ")}. This build would 404 in production. Either unset HERO_MEDIA ` +
+        `in .env.local and rebuild, or run \`npm run video\` to produce them.`,
+    );
+  } else if (referenced.size > 0) {
+    ok(
+      `all ${String(referenced.size)} referenced hero media file(s) are present ` +
+        `- LOCAL HERO_MEDIA=ON build, do not deploy while the clip is watermarked`,
+    );
+  } else {
+    note("dist/media present but nothing references it - stale output from an earlier HERO_MEDIA=1 build");
+  }
 }
 
 /* ── Summary ───────────────────────────────────────────────────────────── */

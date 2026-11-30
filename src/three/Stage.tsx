@@ -9,6 +9,7 @@ import { dampHomeScroll } from "../homeScroll";
 import { getLocale, useLocale } from "../locale";
 import { dampK, lerp, motionState, phase } from "../motion";
 import { bumpDiag, FLAGS, PERF, timedFrame } from "../perf/probe";
+import { logEvent, wrapRendererCalls } from "../perf/timeline";
 import { POSTER } from "../poster/flag";
 import { useProduct } from "../productState";
 import {
@@ -237,6 +238,7 @@ function StudioEnvironment(): null {
     // Poster capture renders the model over TRANSPARENCY — the webp keeps
     // its alpha and the poster works on either page background.
     gl.setClearColor(p.canvas, POSTER.on ? 0 : 1);
+    logEvent("gl", "setClearColor", `${p.canvas} alpha=${POSTER.on ? "0" : "1"} theme=${mode}`);
     // ACES filmic keeps metals and emissives in range; daylight runs a
     // hotter exposure so the alloy stays punchy instead of washing flat.
     gl.toneMapping = THREE.ACESFilmicToneMapping;
@@ -271,13 +273,16 @@ function ContextLossGuard({ onChange }: { onChange: (lost: boolean) => void }): 
     const onLost = (e: Event): void => {
       e.preventDefault();
       bumpDiag("ctxLost");
+      logEvent("gl", "contextlost", "preventDefault - restore requested");
       onChange(true);
     };
     const onRestored = (): void => {
       bumpDiag("ctxRestored");
+      logEvent("gl", "contextrestored", "rebuilding PMREM + composer");
       notifyContextRestored();
       onChange(false);
       invalidate();
+      logEvent("loop", "invalidate", "ContextLossGuard:restored");
     };
     el.addEventListener("webglcontextlost", onLost);
     el.addEventListener("webglcontextrestored", onRestored);
@@ -325,8 +330,10 @@ function ParkedFrames({ parked }: { parked: boolean }): null {
   useEffect(() => {
     if (!parked) return undefined;
     invalidate();
+    logEvent("loop", "invalidate", "ParkedFrames:enter");
     const id = requestAnimationFrame(() => {
       invalidate();
+      logEvent("timer", "parked:raf", "second clearing frame");
     });
     return () => {
       cancelAnimationFrame(id);
@@ -413,6 +420,25 @@ export function Stage(): JSX.Element {
   const route = useRoute();
   const parked = !routeHas3D(route);
   const frameloop: "always" | "demand" = FLAGS.demand || parked ? "demand" : "always";
+
+  /* The render loop parking on a route with nothing staged is the one
+     deliberate way the canvas stops drawing, so the timeline has to be able
+     to tell it apart from a stall. */
+  useEffect(() => {
+    logEvent("loop", "frameloop", `${frameloop} (route=${route}, parked=${String(parked)})`);
+  }, [frameloop, route, parked]);
+
+  /* Canvas element lifecycle. The ONE context is meant to outlive every
+     navigation, so an unmount here that is not a page teardown is itself the
+     bug (the DOM side also watches for element swaps - see observeCanvas). */
+  useEffect(() => {
+    logEvent("canvas", "Stage:mount", `locale=${locale} theme=${mode}`);
+    return () => {
+      logEvent("canvas", "Stage:unmount", "");
+    };
+    // Mount/unmount only: the deps are read for the message, not to re-fire.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Bloom/vignette are desktop-only (pointer: fine) — on phones the composer
   // passes alone would eat the 60fps budget. LIVE media queries: a
@@ -504,6 +530,9 @@ export function Stage(): JSX.Element {
           }}
           onCreated={({ gl }) => {
             gl.setClearColor(SCENE[getTheme()].canvas, POSTER.on ? 0 : 1);
+            // ?perf=1 only (the call is a no-op otherwise): from here on every
+            // setPixelRatio/setSize — R3F's own included — lands on the timeline.
+            wrapRendererCalls(gl);
           }}
         >
           <StudioEnvironment />

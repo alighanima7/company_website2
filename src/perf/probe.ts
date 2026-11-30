@@ -132,7 +132,10 @@ export const PERF: boolean = FLAGS.on;
    The blank-canvas investigation's instrumentation, kept in the app so it
    can be read on a real phone through the ?perf=1 overlay. Plain mutable
    counters: writers guard every call with `if (PERF)`, so a normal
-   visitor pays nothing, and the overlay just reads the object. */
+   visitor pays nothing, and the overlay just reads the object.
+
+   These are TOTALS. For the ORDER events happened in - which is what an
+   intermittent flicker actually needs - see ./timeline. */
 
 export interface Diag {
   /** WebGL context lifecycle (a GPU-process restart shows up here). */
@@ -145,6 +148,16 @@ export interface Diag {
   bufferResizes: number;
   cssResizes: number;
   lastBuffer: string;
+  /** three's own monotonic render counter (`info.render.frame`), mirrored
+   *  here so the DOM side can sample RENDERED frames per second without
+   *  reaching into the renderer. The timeline's dropout marker is the
+   *  difference between this standing still and rAF standing still.
+   *
+   *  STARTS AT -1, not 0: GlProbe mounts inside the canvas and only begins
+   *  writing after the first frame, and a 0 here is indistinguishable from
+   *  "three has rendered frame 0" — which armed the dropout detector before
+   *  anything had rendered at all and fired a false marker during startup. */
+  renderFrame: number;
   /** rAF ticks where three did NOT draw. A canvas with
    *  preserveDrawingBuffer:false that the compositor presents on such a
    *  tick is exactly what a periodic "blank" looks like. */
@@ -173,6 +186,7 @@ export const diag: Diag = {
   bufferResizes: 0,
   cssResizes: 0,
   lastBuffer: "",
+  renderFrame: -1,
   framesSkipped: 0,
   longestSkipRun: 0,
   longFrames: 0,

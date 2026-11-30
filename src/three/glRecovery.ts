@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
 
+import { logEvent } from "../perf/timeline";
+
 /**
  * WebGL context-recovery generation.
  *
@@ -25,6 +27,7 @@ let generation = 0;
 /** Called from ContextLossGuard on `webglcontextrestored`. */
 export function notifyContextRestored(): void {
   generation += 1;
+  logEvent("gl", "recovery:generation", `${String(generation)} - ${String(listeners.size)} subscriber(s) rebuilding`);
   listeners.forEach((listener) => {
     listener();
   });

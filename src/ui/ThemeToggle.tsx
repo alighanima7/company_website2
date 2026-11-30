@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
 
 import { useLocale } from "../locale";
+import { logEvent } from "../perf/timeline";
 import { CANVAS_COLOR, setTheme, useTheme } from "../theme";
 import type { ThemeMode } from "../theme";
 
@@ -34,9 +35,14 @@ export function ThemeToggle(): JSX.Element {
   const switchTo = (target: ThemeMode): void => {
     if (veil !== null) return; // a switch is already in flight
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      logEvent("timer", "veil:skipped", `reduced-motion, instant switch to ${target}`);
       setTheme(target);
       return;
     }
+    // The veil is a full-viewport element at z60 driven by three timers. It
+    // sits OVER the canvas for ~650ms, which makes it a first-order suspect
+    // whenever a flicker coincides with a theme switch.
+    logEvent("timer", "veil:start", `-> ${target}`);
     // Mount transparent first; promote to .on a frame later so the fade-in
     // actually transitions (an element born with .on pops with no fade).
     setVeil({ target, stage: "pre" });
@@ -47,12 +53,15 @@ export function ThemeToggle(): JSX.Element {
     });
     timers.current.push(
       window.setTimeout(() => {
+        logEvent("timer", "veil:flip", `setTheme(${target}) at veil peak`);
         setTheme(target);
       }, 230),
       window.setTimeout(() => {
+        logEvent("timer", "veil:out", "fading");
         setVeil((v) => (v === null ? null : { ...v, stage: "out" }));
       }, 280),
       window.setTimeout(() => {
+        logEvent("timer", "veil:end", "unmounted");
         setVeil(null);
         // The switch is over — drop the spent ids so the list doesn't grow
         // by three per toggle for the life of the page.

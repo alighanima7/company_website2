@@ -110,6 +110,30 @@ const MODELS = [
     },
     output: "public/models/fmc920-new.glb",
   },
+  // NNS 3D brand mark (the Home hero's emblem). The source ships TWO files
+  // whose GEOMETRY IS IDENTICAL — same 4 meshes, same vertex/index counts,
+  // same POSITION bounds to the last decimal — differing only in shading:
+  //   base_high_pbr-*     normal + diffuse + metallicRoughness (4096 PNG)
+  //   base_high_shaded-*  one baked-lighting map wired to emissive
+  // So this is NOT a dual-state pair like FMC920_new: there is no assembled
+  // vs exploded here. What the export DOES give is four real part nodes —
+  // four concentric nested U-ribbons (outermost shield root.3, middle ring
+  // root.2, inner ring root.0, palm crown root.1), every one a flat
+  // extrusion spanning the same Z range. The hero authors its exploded state
+  // by separating them along Z; nothing in this recipe may merge them.
+  //
+  // The generator left no loose emissive PNG this time (the logo and
+  // galileosky10 entries above each get one), so `emissiveFrom` lifts the
+  // baked map straight out of the shaded sibling in memory — the source tree
+  // is read-only and nothing is written back into it.
+  {
+    input: "3d_model/nns-logo-3d/base_high_pbr-4cb110e6.glb",
+    output: "public/models/nns-logo.glb",
+    emissiveFrom: {
+      file: "3d_model/nns-logo-3d/base_high_shaded-cb060edf.glb",
+      image: "shaded",
+    },
+  },
 ];
 
 await MeshoptEncoder.ready;
@@ -171,6 +195,28 @@ for (const model of selected) {
   if (model.emissive !== undefined) {
     const image = await readFile(model.emissive);
     const texture = document.createTexture("emissive").setImage(image).setMimeType("image/png");
+    for (const material of document.getRoot().listMaterials()) {
+      material.setEmissiveTexture(texture).setEmissiveFactor([1, 1, 1]);
+    }
+  }
+
+  // Same wiring, but the bake lives INSIDE a sibling GLB rather than beside
+  // it as a loose PNG (see the nns-logo entry). Read the donor, lift the
+  // named image's bytes, and attach them as this document's emissive map.
+  if (model.emissiveFrom !== undefined) {
+    const donor = await io.read(model.emissiveFrom.file);
+    const textures = donor.getRoot().listTextures();
+    const source = textures.find((t) => t.getName() === model.emissiveFrom.image);
+    if (source === undefined) {
+      const names = textures.map((t) => t.getName()).join(", ");
+      throw new Error(
+        `${model.emissiveFrom.file} has no image named "${model.emissiveFrom.image}" (found: ${names})`,
+      );
+    }
+    const texture = document
+      .createTexture("emissive")
+      .setImage(source.getImage())
+      .setMimeType(source.getMimeType());
     for (const material of document.getRoot().listMaterials()) {
       material.setEmissiveTexture(texture).setEmissiveFactor([1, 1, 1]);
     }

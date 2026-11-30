@@ -1,9 +1,13 @@
 import { useFrame, useThree } from "@react-three/fiber";
+import { Color } from "three";
 import type * as THREE from "three";
 import { useEffect, useRef } from "react";
 
+import { useProduct } from "../productState";
+import { useRoute } from "../router";
 import { installMeasureApi } from "./measure";
 import { bumpDiag, diag, noteDiag, reportEnv, reportGl } from "./probe";
+import { logEvent } from "./timeline";
 
 /**
  * In-canvas half of the harness: reads the renderer's own counters and the
@@ -32,6 +36,8 @@ export default function GlProbe(): null {
   const size = useThree((s) => s.size);
   const dpr = useThree((s) => s.viewport.dpr);
   const store = useThree((s) => s);
+  const route = useRoute();
+  const product = useProduct();
 
   // AUDIT ONLY: expose the layout/framing measurement API (window.__measure).
   // See measure.ts - it exists so the mobile audit can project the model's
@@ -76,6 +82,34 @@ export default function GlProbe(): null {
     });
   }, [gl, size.width, size.height, dpr]);
 
+  /* COMPOSITING STATE, re-read on every route change.
+     `alpha` is fixed at context creation and cannot change, so it is logged
+     to prove what was actually negotiated; the clear COLOUR and ALPHA are
+     per-route (StudioEnvironment writes them), and a transparent clear is
+     what lets anything behind the canvas show through. If the stage ever
+     goes see-through when it should not, the answer is in this line. */
+  useEffect(() => {
+    const attributes = gl.getContext().getContextAttributes();
+    const clear = gl.getClearColor(new Color());
+    logEvent(
+      "gl",
+      "compositing",
+      `route=${route} product=${product} ` +
+        `ctxAlpha=${attributes === null ? "?" : String(attributes.alpha === true)} ` +
+        `premultiplied=${attributes === null ? "?" : String(attributes.premultipliedAlpha === true)} ` +
+        `clear=#${clear.getHexString()} clearAlpha=${gl.getClearAlpha().toFixed(3)}`,
+    );
+  }, [gl, route, product]);
+
+  /* Route/product transitions on their own line, so the timeline reads as a
+     narrative even when nothing about the GL state changed. */
+  useEffect(() => {
+    logEvent("route", "enter", `${route}${product === null ? "" : `/${product}`}`);
+    return () => {
+      logEvent("route", "leave", `${route}${product === null ? "" : `/${product}`}`);
+    };
+  }, [route, product]);
+
   /* Blank-canvas accounting, per rAF tick.
    *
    *  `info.render.frame` advances once per three render() call. A tick
@@ -89,6 +123,9 @@ export default function GlProbe(): null {
    *  means the scene content itself vanished (a GLB cache eviction or a
    *  re-suspend), which is a different bug with a different fix. */
   const last = useRef({ frame: -1, t: 0, run: 0, meshes: -1 });
+  /** Scene-shape sampler: throttled to 250ms AND logged only on change, so
+   *  a steady stage contributes nothing to the ring buffer. */
+  const sceneSample = useRef({ t: 0, signature: "" });
 
   useFrame((state) => {
     const info = gl.info;
@@ -121,13 +158,52 @@ export default function GlProbe(): null {
       if (type === "MeshStandardMaterial" || type === "MeshPhysicalMaterial") meshes += 1;
     });
     diag.meshes = meshes;
-    if (L.meshes > 0 && meshes === 0) bumpDiag("suspenseDrops");
+    if (L.meshes > 0 && meshes === 0) {
+      bumpDiag("suspenseDrops");
+      logEvent("scene", "suspense:fallback", `solid meshes ${String(L.meshes)} -> 0`);
+    } else if (L.meshes === 0 && meshes > 0) {
+      logEvent("scene", "suspense:resolved", `solid meshes 0 -> ${String(meshes)}`);
+    }
     L.meshes = meshes;
+
+    // The DOM side samples RENDERED frames per second off this.
+    diag.renderFrame = info.render.frame;
+
+    /* Group visibility and material opacity — the two things a scene can do
+       to itself that look exactly like a compositing bug from outside. The
+       signature is compared, not logged, so only transitions land. */
+    if (now - sceneSample.current.t >= 250) {
+      sceneSample.current.t = now;
+      const hidden: string[] = [];
+      let lowOpacity = 1;
+      for (const child of state.scene.children) {
+        if (child.type === "Group" && !child.visible) {
+          hidden.push(child.name === "" ? child.type + "#" + String(child.id) : child.name);
+        }
+      }
+      state.scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh !== true || !mesh.visible) return;
+        const mat = mesh.material as THREE.Material | THREE.Material[];
+        const one = Array.isArray(mat) ? mat[0] : mat;
+        if (one !== undefined && one.transparent && one.opacity < lowOpacity) lowOpacity = one.opacity;
+      });
+      const signature =
+        `meshes=${String(meshes)} minOpacity=${lowOpacity.toFixed(2)} ` +
+        `hiddenGroups=${hidden.length === 0 ? "none" : hidden.join(",")}`;
+      if (signature !== sceneSample.current.signature) {
+        sceneSample.current.signature = signature;
+        logEvent("scene", "shape", signature);
+      }
+    }
 
     const ctx = gl.getContext();
     const buf = `${String(ctx.drawingBufferWidth)}x${String(ctx.drawingBufferHeight)}`;
     if (buf !== diag.lastBuffer) {
-      if (diag.lastBuffer !== "") bumpDiag("bufferResizes");
+      if (diag.lastBuffer !== "") {
+        bumpDiag("bufferResizes");
+        logEvent("canvas", "drawingBuffer", `${diag.lastBuffer} -> ${buf}`);
+      }
       noteDiag("lastBuffer", buf);
     }
 

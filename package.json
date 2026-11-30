@@ -11,7 +11,8 @@
     "models": "node scripts/optimize-models.mjs",
     "video": "node scripts/build-video.mjs",
     "posters": "node scripts/render-posters.mjs",
-    "check:launch": "node scripts/check-launch.mjs"
+    "check:launch": "node scripts/check-launch.mjs",
+    "check:timeline": "node scripts/check-timeline.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.6",

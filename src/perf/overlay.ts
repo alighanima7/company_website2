@@ -1,5 +1,7 @@
 import { activeSwitches, bumpDiag, diag, FLAGS, setSink } from "./probe";
 import type { ProbeSink } from "./probe";
+import { logEvent, plate, setTimelineSink } from "./timeline";
+import type { TimelineEvent } from "./timeline";
 
 /**
  * The measurement harness — overlay UI, frame/longtask/renderer sampling,
@@ -156,7 +158,10 @@ let recording: Bucket[] | null = null;
 let current: Bucket | null = null;
 
 const env: Record<string, string | number> = {};
-let panelVisible = true;
+/** Collapsed by default on a phone: an open HUD covers the very composition
+ *  it exists to watch, and there is no keyboard to press "p" with. Desktop
+ *  keeps the panel open, exactly as before. Sampling runs either way. */
+let panelVisible = typeof window === "undefined" || window.innerWidth >= 520;
 let sweeping = false;
 let lastReport: string | null = null;
 /** Segment count of the last completed capture, for the HUD. */
@@ -319,6 +324,10 @@ function switchBucket(label: string, pass: number): void {
 }
 
 function tick(now: number): void {
+  // Dropout watch rides the existing rAF loop: it must notice three NOT
+  // rendering, which only a per-frame observer can distinguish from rAF
+  // itself having stopped.
+  checkFrameDropout(now);
   const dt = last === 0 ? 0 : now - last;
   last = now;
   // Skip the first frame and any tab-switch gap, which are not stutter.
@@ -398,6 +407,180 @@ function stopRecord(): void {
   void copyReport();
 }
 
+/* ── Timeline ──────────────────────────────────────────────────────────────
+   The event ring and the dropout marker. Lives HERE, not in ./timeline, so
+   none of it ships to a normal visitor: that module holds only a null check,
+   and this installs itself as its sink.
+
+   Capped and allocation-stable: once full, writes overwrite in place rather
+   than shifting a 2000-element array, so a busy moment cannot make the
+   logger itself the thing that drops a frame. */
+
+const RING_MAX = 2000;
+const ring: TimelineEvent[] = [];
+/** Write cursor once the ring is full (index of the OLDEST entry). */
+let ringCursor = 0;
+let ringDropped = 0;
+
+function pushEvent(e: TimelineEvent): void {
+  if (ring.length < RING_MAX) {
+    ring.push(e);
+    return;
+  }
+  ring[ringCursor] = e;
+  ringCursor = (ringCursor + 1) % RING_MAX;
+  ringDropped += 1;
+}
+
+/** Oldest → newest. Only called by the HUD (4Hz) and the report. */
+function eventsInOrder(): readonly TimelineEvent[] {
+  if (ring.length < RING_MAX) return ring;
+  return [...ring.slice(ringCursor), ...ring.slice(0, ringCursor)];
+}
+
+function formatEvent(e: TimelineEvent, t0: number): string {
+  const at = ((e.t - t0) / 1000).toFixed(2).padStart(7);
+  return `${at}s ${e.cat.padEnd(7)} ${e.label}${e.data === "" ? "" : "  " + e.data}`;
+}
+
+/* ── Dropout marker ────────────────────────────────────────────────────────
+   Two independent definitions of "the stage went away", because they have
+   different causes and different fixes:
+
+     · NO FRAMES — three's render counter has not advanced for >100ms while
+       the document is visible AND the loop is supposed to be running. A
+       PARKED route legitimately draws nothing, so the loop mode is tracked
+       off the timeline itself and demand mode is exempt.
+     · NOT OPAQUE — the canvas (or its .stage wrapper) computes to
+       opacity < 1 or visibility other than visible. Nothing in the app is
+       supposed to do that; if something does, it is a compositing bug by
+       definition.
+
+   Either way the marker carries the preceding 10 events, which is the whole
+   reason the ring exists. */
+
+const DROPOUT_FRAME_MS = 100;
+let loopMode = "unknown";
+let lastRenderFrame = -1;
+let lastAdvanceAt = 0;
+let dropoutOpen = false;
+let dropouts = 0;
+/** Rendered context of the most recent dropout, for the HUD and the report. */
+let lastDropout: string | null = null;
+
+function emitDropout(kind: string, detail: string): void {
+  if (dropoutOpen) return;
+  dropoutOpen = true;
+  dropouts += 1;
+  const before = eventsInOrder().slice(-10);
+  const t0 = before[0]?.t ?? performance.now();
+  lastDropout =
+    `#${String(dropouts)} ${kind} - ${detail}\n` +
+    (before.length === 0
+      ? "  (no preceding events)"
+      : before.map((e) => "  " + formatEvent(e, t0)).join("\n"));
+  // Logged THROUGH the normal path so the marker also sits in the ring, in
+  // order, for anyone reading the raw log rather than this summary.
+  logEvent("dropout", kind, detail);
+}
+
+function checkFrameDropout(now: number): void {
+  const frame = diag.renderFrame;
+  if (frame !== lastRenderFrame) {
+    lastRenderFrame = frame;
+    lastAdvanceAt = now;
+    if (dropoutOpen) {
+      dropoutOpen = false;
+      logEvent("dropout", "recovered", "frames advancing again");
+    }
+    return;
+  }
+  // Never fire before the first render has actually been REPORTED (diag
+  // starts at -1 for exactly this reason), on a parked loop, or in a hidden
+  // tab.
+  if (lastRenderFrame < 0 || loopMode !== "always") return;
+  if (document.visibilityState !== "visible") return;
+  const stalled = now - lastAdvanceAt;
+  if (stalled > DROPOUT_FRAME_MS) {
+    emitDropout("no-frames", `render.frame stuck at ${String(frame)} for ${stalled.toFixed(0)}ms`);
+  }
+}
+
+/* ── DOM-side state sampling (4Hz, logged on CHANGE only) ──────────────────
+   Everything the canvas cannot see about itself: its own CSS compositing
+   state, the DOM poster the showroom cross-fades, and the hero plate's video
+   element. Sampled rather than observed because `opacity` has no event; the
+   250ms cadence bounds the forced style reads to four per second, and
+   comparing a signature means a steady page logs nothing at all. */
+
+let domSignature = "";
+let videoSignature = "";
+
+function sampleDom(): void {
+  const stage = document.querySelector(".stage:not(.stage-flat)");
+  const canvas = stage === null ? null : stage.querySelector("canvas");
+
+  if (canvas !== null && stage !== null) {
+    const cs = getComputedStyle(canvas);
+    const ss = getComputedStyle(stage);
+    const opacity = Number(cs.opacity) * Number(ss.opacity);
+    const signature =
+      `canvasOpacity=${opacity.toFixed(2)} visibility=${cs.visibility}/${ss.visibility} ` +
+      `buffer=${String(canvas.width)}x${String(canvas.height)} ` +
+      `css=${String(canvas.clientWidth)}x${String(canvas.clientHeight)} dpr=${String(window.devicePixelRatio)}`;
+    if (signature !== domSignature) {
+      domSignature = signature;
+      logEvent("canvas", "css", signature);
+    }
+    // The second dropout definition, checked here because this is where the
+    // computed value is already in hand.
+    if (opacity < 1 || cs.visibility !== "visible" || ss.visibility !== "visible") {
+      emitDropout("not-opaque", signature);
+    } else if (dropoutOpen && lastRenderFrame >= 0) {
+      dropoutOpen = false;
+      logEvent("dropout", "recovered", "canvas opaque again");
+    }
+  }
+
+  // DOM poster (the showroom's cross-fade). The IN-CANVAS poster plane is a
+  // scene object, so its opacity arrives on the `scene shape` line instead.
+  const poster = document.querySelector(".sr-poster");
+  const posterOpacity =
+    poster === null ? "-" : Number(getComputedStyle(poster).opacity).toFixed(2);
+
+  // Hero plate. The element does not exist yet (it arrives with the hero);
+  // until then this reports absent and `plate.state` stays "none".
+  const video = document.querySelector<HTMLVideoElement>(".hero-video video, video");
+  const vs =
+    video === null
+      ? `video=absent plate=${plate.state} poster=${posterOpacity}`
+      : `video src=${video.currentSrc.split("/").pop() ?? "?"} paused=${String(video.paused)} ` +
+        `t=${video.currentTime.toFixed(2)} readyState=${String(video.readyState)} ` +
+        `netState=${String(video.networkState)} ` +
+        `err=${video.error === null ? "none" : String(video.error.code)} ` +
+        `plate=${plate.state} poster=${posterOpacity}`;
+  if (vs !== videoSignature) {
+    videoSignature = vs;
+    logEvent("video", "state", vs);
+  }
+}
+
+/* ── Rendered frames per second (4Hz) ──────────────────────────────────────
+   Distinct from the frame-TIME fps above: this counts three's actual
+   render() calls, so a stalled loop reads 0 even while rAF keeps ticking. */
+
+let fpsLastFrame = -1;
+let fpsLastAt = 0;
+let renderedFps = 0;
+
+function sampleRenderedFps(now: number): void {
+  if (fpsLastFrame >= 0 && now > fpsLastAt) {
+    renderedFps = ((diag.renderFrame - fpsLastFrame) * 1000) / (now - fpsLastAt);
+  }
+  fpsLastFrame = diag.renderFrame;
+  fpsLastAt = now;
+}
+
 /* ── Report ────────────────────────────────────────────────────────────── */
 
 function buildReport(mode: "sweep" | "record"): string {
@@ -448,6 +631,12 @@ function buildReport(mode: "sweep" | "record"): string {
         deviceMemoryGb: nav.deviceMemory ?? "unavailable",
       },
       diag: { ...diag },
+      // Timeline SUMMARY only - the full event log is plain text behind
+      // "Copy log", because 2000 events of JSON is neither readable nor
+      // pasteable on a phone.
+      dropouts,
+      lastDropout,
+      timelineEvents: ring.length,
       totals: summarize(everything),
       segments: buckets.map(summarize),
     },
@@ -458,21 +647,143 @@ function buildReport(mode: "sweep" | "record"): string {
 
 async function copyReport(): Promise<void> {
   if (lastReport === null) return;
-  try {
-    await navigator.clipboard.writeText(lastReport);
-    flash("report copied to clipboard");
-  } catch {
-    // Clipboard blocked (no gesture / insecure origin): fall back to a
-    // console dump the user can right-click → "Copy object" instead.
-    console.log("[perf] report (clipboard blocked):\n" + lastReport);
-    flash("clipboard blocked — report logged to console");
-  }
+  // Shares the phone-safe delivery chain with the timeline log (see
+  // deliverText): on a plain-http LAN address there is no clipboard at all.
+  await deliverText("nns-perf-report.json", lastReport);
 }
 
+/* ── Log export ────────────────────────────────────────────────────────────
+   The timeline leaves as PLAIN TEXT, not inside the JSON report: it is read
+   top-to-bottom by a human looking for what preceded a dropout, and 2000
+   events of JSON is neither readable nor pasteable. The statistics report
+   keeps its own shape and only gains the dropout summary. */
+
+function buildLog(): string {
+  const all = eventsInOrder();
+  const t0 = all[0]?.t ?? 0;
+  const head = [
+    `NNS timeline log`,
+    `captured     ${new Date().toISOString()}`,
+    `url          ${location.href}`,
+    `ua           ${navigator.userAgent}`,
+    `viewport     ${String(window.innerWidth)}x${String(window.innerHeight)} dpr ${String(window.devicePixelRatio)}`,
+    `theme/locale ${document.documentElement.dataset["theme"] ?? "light"} / ${document.documentElement.lang}`,
+    `gpu          ${String(env["gpu"] ?? "unknown")}`,
+    `switches     ${activeSwitches().join(", ") || "none (baseline)"}`,
+    `loop         ${loopMode}`,
+    `events       ${String(all.length)}${ringDropped === 0 ? "" : ` (+${String(ringDropped)} overwritten)`}`,
+    `DROPOUTS     ${String(dropouts)}`,
+    ``,
+    `-- diag totals --`,
+    `  ctxLost=${String(diag.ctxLost)} ctxRestored=${String(diag.ctxRestored)} canvasSwaps=${String(diag.canvasSwaps)}`,
+    `  bufferResizes=${String(diag.bufferResizes)} cssResizes=${String(diag.cssResizes)} lastBuffer=${diag.lastBuffer}`,
+    `  framesSkipped=${String(diag.framesSkipped)} longestSkipRun=${String(diag.longestSkipRun)}`,
+    `  longFrames=${String(diag.longFrames)} maxFrameMs=${String(diag.maxFrameMs)}`,
+    `  meshes=${String(diag.meshes)} suspenseDrops=${String(diag.suspenseDrops)} envRegens=${String(diag.envRegens)}`,
+    ``,
+  ];
+  if (lastDropout !== null) head.push(`-- most recent dropout, with the 10 events before it --`, lastDropout, ``);
+  head.push(`-- timeline (t = seconds since the first event) --`);
+  return head.join("\n") + "\n" + all.map((e) => formatEvent(e, t0)).join("\n") + "\n";
+}
+
+/* ── Delivery ──────────────────────────────────────────────────────────────
+   Getting text OFF a phone is the hard part of this whole feature. The app
+   is reached over a plain-http LAN address during device testing, which is
+   NOT a secure context, so `navigator.clipboard` does not exist there at
+   all. The chain below ends in something that always works:
+
+     1. clipboard  — desktop and any https origin.
+     2. Web Share  — the iOS/Android path on plain http; hands the text to
+        Notes, Mail, AirDrop, whatever the user has.
+     3. textarea   — read-only and pre-selected, so one long-press → Copy.
+     4. download   — a .txt via a Blob URL, for when even Share is refused.
+
+   3 and 4 are offered TOGETHER, because by that point the user needs a
+   choice rather than another automatic attempt. */
+
+async function deliverText(filename: string, text: string): Promise<void> {
+  if (window.isSecureContext && typeof navigator.clipboard !== "undefined") {
+    try {
+      await navigator.clipboard.writeText(text);
+      flash("copied to clipboard");
+      return;
+    } catch {
+      /* fall through — a blocked gesture or a denied permission */
+    }
+  }
+  if (typeof navigator.share === "function") {
+    try {
+      await navigator.share({ title: filename, text });
+      flash("shared");
+      return;
+    } catch (e) {
+      // AbortError means the user dismissed the sheet on purpose: respect
+      // that and stop rather than escalating to a textarea they did not ask
+      // for. Anything else is a real failure and falls through.
+      if (e instanceof DOMException && e.name === "AbortError") return;
+    }
+  }
+  showTextFallback(filename, text);
+}
+
+let fallbackBox: HTMLDivElement | null = null;
+
+function showTextFallback(filename: string, text: string): void {
+  fallbackBox?.remove();
+
+  const box = document.createElement("div");
+  box.className = "perf-fallback";
+
+  const area = document.createElement("textarea");
+  area.readOnly = true;
+  area.value = text;
+  area.setAttribute("aria-label", filename);
+
+  const row = document.createElement("div");
+  row.className = "perf-hud-row";
+
+  const download = document.createElement("button");
+  download.type = "button";
+  download.textContent = "Download .txt";
+  download.addEventListener("click", () => {
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    // Revoke on the next task: revoking synchronously can race the download
+    // on some engines.
+    window.setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 0);
+  });
+
+  const close = document.createElement("button");
+  close.type = "button";
+  close.textContent = "Close";
+  close.addEventListener("click", () => {
+    box.remove();
+    fallbackBox = null;
+  });
+
+  row.append(download, close);
+  box.append(area, row);
+  document.body.appendChild(box);
+  fallbackBox = box;
+
+  // Pre-selected so a long-press offers Copy immediately. iOS needs focus
+  // before setSelectionRange has any effect.
+  area.focus();
+  area.setSelectionRange(0, area.value.length);
+  flash("clipboard unavailable — long-press to copy, or download");
+}
 /* ── UI ────────────────────────────────────────────────────────────────── */
 
 let readout: HTMLPreElement | null = null;
 let notice: HTMLSpanElement | null = null;
+let hudEl: HTMLDivElement | null = null;
+let chipEl: HTMLButtonElement | null = null;
 
 function flash(message: string): void {
   if (notice === null) return;
@@ -501,6 +812,50 @@ const CSS = `
 }
 .perf-hud button:hover { background: #1e4450; }
 .perf-hud-note { display: block; margin-top: 6px; color: #7fe3ac; min-height: 1.45em; }
+/* A dropout is the thing this panel exists to catch - make it unmissable
+   without animating anything (the HUD must not be a term in its own
+   measurement). */
+.perf-hud[data-dropout="1"] { border-color: #e2554f; box-shadow: 0 0 0 1px #e2554f; }
+
+/* The collapse chip. Parked mid-edge: on a phone the app owns top-start
+   (brand), top-end (toggles) and bottom-centre (tab bar). */
+.perf-chip {
+  position: fixed; z-index: 2147483647; inset-inline-end: 6px; top: 50%;
+  translate: 0 -50%;
+  font: 10px/1 ui-monospace, Menlo, Consolas, monospace;
+  padding: 7px 5px; writing-mode: vertical-rl;
+  background: #16333c; color: #d7e6e2; border: 1px solid #2c4a52;
+  border-radius: 5px; cursor: pointer;
+}
+.perf-chip[data-dropout="1"] { background: #e2554f; color: #0a0f12; }
+
+/* Copy fallback sheet (no clipboard on a plain-http LAN origin). */
+.perf-fallback {
+  position: fixed; z-index: 2147483647; inset: 8px;
+  display: flex; flex-direction: column; gap: 6px;
+  background: #0a0f12; border: 1px solid #2c4a52; border-radius: 8px; padding: 10px;
+}
+.perf-fallback textarea {
+  flex: 1 1 auto; width: 100%; resize: none;
+  background: #060c0e; color: #d7e6e2; border: 1px solid #2c4a52; border-radius: 5px;
+  font: 10px/1.4 ui-monospace, Menlo, Consolas, monospace;
+  direction: ltr; text-align: left;
+}
+.perf-fallback button {
+  flex: 1 1 auto; font: 11px/1.4 ui-monospace, Menlo, Consolas, monospace; cursor: pointer;
+  padding: 9px 6px; background: #16333c; color: #d7e6e2;
+  border: 1px solid #2c4a52; border-radius: 5px;
+}
+
+/* Phones: full-width panel, smaller type, bounded height, and touch-sized
+   buttons. Verified at 390px. */
+@media (max-width: 520px) {
+  .perf-hud {
+    width: auto; inset-inline: 8px; bottom: 8px; max-height: 58svh;
+    font-size: 10px; line-height: 1.4; padding: 8px 9px;
+  }
+  .perf-hud button { padding: 9px 6px; }
+}
 `;
 
 /** A/B overrides. Injected here so the production stylesheet carries none
@@ -526,7 +881,21 @@ function overrideCss(): string {
   return css;
 }
 
+/** The newest `n` events, newest last - the HUD's scrolling tail. */
+function timelineTail(n: number): string {
+  const all = eventsInOrder();
+  const slice = all.slice(Math.max(0, all.length - n));
+  if (slice.length === 0) return "  (no events yet)";
+  const t0 = slice[0]?.t ?? 0;
+  return slice.map((e) => "  " + formatEvent(e, t0).slice(0, 96)).join("\n");
+}
+
 function render(): void {
+  // The dropout flag is written even while the panel is collapsed - that is
+  // the whole point on a phone, where the HUD starts closed.
+  const flagged = dropouts > 0 ? "1" : "0";
+  if (hudEl !== null) hudEl.dataset["dropout"] = flagged;
+  if (chipEl !== null) chipEl.dataset["dropout"] = flagged;
   if (readout === null || !panelVisible) return;
   const n = live.times.length;
   const sorted = [...live.times].sort((a, b) => a - b);
@@ -559,6 +928,7 @@ function render(): void {
     `${status}`,
     ``,
     `fps ${(mean === 0 ? 0 : 1000 / mean).toFixed(1).padStart(5)}   frame ${mean.toFixed(1)}ms`,
+    `rendered ${renderedFps.toFixed(1).padStart(5)}/s  (three render() calls, 4Hz sample)`,
     `p50 ${percentile(sorted, 50).toFixed(1)}  p95 ${percentile(sorted, 95).toFixed(1)}  max ${live.max.toFixed(1)}`,
     `>16.7 ${n === 0 ? "0" : String(Math.round((live.times.filter((t) => t > 16.7).length / n) * 100))}%` +
       `  >33 ${n === 0 ? "0" : String(Math.round((live.times.filter((t) => t > 33.4).length / n) * 100))}%` +
@@ -590,6 +960,12 @@ function render(): void {
       `${diag.lastClear === "" ? "" : ` (${diag.lastClear})`}`,
     `  envRegens ${String(diag.envRegens)}`,
     ``,
+    `-- timeline --`,
+    `  ${String(ring.length)} events${ringDropped === 0 ? "" : ` (+${String(ringDropped)} dropped)`}` +
+      `   loop=${loopMode}   DROPOUTS ${String(dropouts)}`,
+    lastDropout === null ? "  no dropout yet" : `  last: ${lastDropout.split("\n")[0] ?? ""}`,
+    timelineTail(8),
+    ``,
     `switches: ${switches.length === 0 ? "none (baseline)" : switches.join(", ")}`,
     `[p] hide panel`,
   ].join("\n");
@@ -602,6 +978,8 @@ function mountUi(): void {
 
   const hud = document.createElement("div");
   hud.className = "perf-hud";
+  hud.hidden = !panelVisible;
+  hudEl = hud;
 
   readout = document.createElement("pre");
   hud.appendChild(readout);
@@ -639,7 +1017,14 @@ function mountUi(): void {
     else void copyReport();
   });
 
-  row.append(sweepButton, recordButton, copyButton);
+  const logButton = document.createElement("button");
+  logButton.type = "button";
+  logButton.textContent = "Copy log";
+  logButton.addEventListener("click", () => {
+    void deliverText("nns-timeline.txt", buildLog());
+  });
+
+  row.append(sweepButton, recordButton, copyButton, logButton);
   hud.appendChild(row);
 
   notice = document.createElement("span");
@@ -647,6 +1032,20 @@ function mountUi(): void {
   hud.appendChild(notice);
 
   document.body.appendChild(hud);
+
+  /* Tap target for the panel, since a phone has no "p" key. Always present:
+     it is 20px wide and costs a desktop user nothing. */
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "perf-chip";
+  chip.textContent = "PERF";
+  chip.setAttribute("aria-label", "Toggle the performance panel");
+  chip.addEventListener("click", () => {
+    panelVisible = !panelVisible;
+    hud.hidden = !panelVisible;
+  });
+  document.body.appendChild(chip);
+  chipEl = chip;
 
   window.addEventListener("keydown", (e) => {
     if (e.key !== "p" || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -681,6 +1080,7 @@ function observeCanvas(): void {
     if (now !== canvas) {
       canvas = now;
       bumpDiag("canvasSwaps");
+      logEvent("canvas", "element:swap", now === null ? "removed" : "replaced");
     }
   }).observe(stage, { childList: true, subtree: true });
 
@@ -688,7 +1088,10 @@ function observeCanvas(): void {
     const e = entries[0];
     if (e === undefined) return;
     const box = `${String(Math.round(e.contentRect.width))}x${String(Math.round(e.contentRect.height))}`;
-    if (cssBox !== "" && box !== cssBox) bumpDiag("cssResizes");
+    if (cssBox !== "" && box !== cssBox) {
+      bumpDiag("cssResizes");
+      logEvent("canvas", "cssResize", cssBox + " -> " + box);
+    }
     cssBox = box;
   }).observe(stage);
 }
@@ -702,11 +1105,55 @@ export function mount(): void {
   mounted = true;
 
   setSink(sink);
+  // Draining the pre-sink queue here is what preserves the events that
+  // happened before this chunk resolved - canvas creation, the first clear,
+  // the first route - which are exactly the ones a startup flicker needs.
+  setTimelineSink({
+    event: (e) => {
+      pushEvent(e);
+      // The dropout detector has to know when the loop is parked on purpose.
+      if (e.cat === "loop" && e.label === "frameloop") {
+        const next = e.data.split(" ")[0] ?? "unknown";
+        // Returning from a PARKED route: three drew nothing for the whole
+        // time the loop was on demand, and that is correct behaviour. The
+        // stall clock has to restart HERE, or the first tick after re-arming
+        // reports the entire parked period as one long dropout (measured:
+        // a 1166ms phantom marker on every support -> home navigation).
+        if (next === "always" && loopMode !== "always") lastAdvanceAt = performance.now();
+        loopMode = next;
+      }
+    },
+  });
   observeLongTasks();
   observeCanvas();
   mountUi();
   requestAnimationFrame(tick);
-  window.setInterval(render, 250);
+  window.setInterval(() => {
+    const now = performance.now();
+    sampleRenderedFps(now);
+    sampleDom();
+    render();
+  }, 250);
+
+  /* AUDIT HOOK (?perf=1 only, like window.__measure in ./measure): lets the
+     headless timeline check inject a dropout and read the log back without
+     screen-scraping the HUD. Absent from a normal visitor's page because
+     this whole chunk is. */
+  (
+    window as unknown as { __timeline?: Record<string, unknown> }
+  ).__timeline = {
+    log: (cat: string, label: string, data?: string) => {
+      logEvent(cat as Parameters<typeof logEvent>[0], label, data);
+    },
+    inject: (kind: string, detail: string) => {
+      // Clear any open dropout first, so an injected one is never swallowed
+      // by the de-duplication that stops a single stall logging every frame.
+      dropoutOpen = false;
+      emitDropout(kind, detail);
+    },
+    stats: () => ({ events: ring.length, dropped: ringDropped, dropouts, lastDropout, loopMode }),
+    log_text: () => buildLog(),
+  };
 
   if (FLAGS.sweep) {
     // Let fonts, the first GLB and the idle-deferred terrain build land

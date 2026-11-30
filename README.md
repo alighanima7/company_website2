@@ -66,7 +66,9 @@ npm run preview    # serve the production build on :4322
 npm run models     # bake 3d_model/ exports -> public/models/
 npm run video      # bake the hero clip  -> public/media/   (see below)
 npm run posters    # render product posters -> public/posters/
-npm run check:launch
+
+npm run check:launch    # deployment config consistency (headers, CSP, flags)
+npm run check:timeline   # headless proof of the ?perf=1 event timeline
 ```
 
 ## The experience

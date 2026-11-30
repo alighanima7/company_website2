@@ -9,6 +9,7 @@ import { dampHomeScroll } from "../homeScroll";
 import { getLocale, useLocale } from "../locale";
 import { dampK, lerp, motionState, phase } from "../motion";
 import { bumpDiag, FLAGS, PERF, timedFrame } from "../perf/probe";
+import { suspenseFallback } from "../perf/SuspenseProbe";
 import { logEvent, wrapRendererCalls } from "../perf/timeline";
 import { POSTER } from "../poster/flag";
 import { useProduct } from "../productState";
@@ -582,13 +583,13 @@ export function Stage(): JSX.Element {
           {/* Post stack: lazy chunk, desktop-only (see Effects.tsx).
               ?nofx=1 drops it (composer, 4x MSAA, half-float, bloom). */}
           {effectsOn && !FLAGS.nofx && !POSTER.on && (
-            <Suspense fallback={null}>
+            <Suspense fallback={suspenseFallback("effects")}>
               <Effects />
             </Suspense>
           )}
 
           {PERF && (
-            <Suspense fallback={null}>
+            <Suspense fallback={suspenseFallback("glprobe")}>
               <GlProbe />
             </Suspense>
           )}

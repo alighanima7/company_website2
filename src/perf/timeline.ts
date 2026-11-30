@@ -1,3 +1,4 @@
+import { getProduct } from "../productState";
 import { PERF } from "./probe";
 
 /**
@@ -33,6 +34,9 @@ export type TimelineCat =
   | "scene" /* group visibility/opacity, suspense, mesh counts */
   | "route" /* route and product changes */
   | "video" /* hero plate: element state + plate machine (Gate 3) */
+  | "glb" /* loader-cache ledger: every preload and clear, with the path */
+  | "props" /* prop/identity changes on an instrumented component */
+  | "warm" /* the showroom's warm/evict policy, decision by decision */
   | "timer" /* the theme veil, parked rAF, resize debounce */
   | "dropout"; /* the marker itself */
 
@@ -47,6 +51,11 @@ export interface TimelineEvent {
 
 export interface TimelineSink {
   event(e: TimelineEvent): void;
+  /** Raise a dropout marker (with its preceding-10-event context) from
+   *  outside the detectors — used when a clear lands on the model that is
+   *  currently on stage, which is a bug by definition and must not be
+   *  something you have to go looking for in the log. */
+  mark?(kind: string, detail: string): void;
 }
 
 let sink: TimelineSink | null = null;
@@ -141,4 +150,36 @@ export function wrapRendererCalls(gl: WrappableRenderer): void {
   };
 
   logEvent("canvas", "renderer:created", box(gl.domElement));
+}
+
+/* ── GLB loader-cache ledger ───────────────────────────────────────────────
+   Every preload and clear, with the path, the caller, and — the question that
+   matters — whether the path belongs to the product currently ON STAGE.
+
+   Why it matters: @react-three/fiber keys suspend-react on [loader, ...keys],
+   i.e. [GLTFLoader, path] (events-*.js:1496). Drei's `extensions` closure is
+   the loader FACTORY and is not part of the key, so it being rebuilt every
+   render is harmless. The consequence is precise: a mounted component can
+   only re-suspend if something CLEARED its path. This ledger is therefore the
+   whole suspect list, written down as it happens.
+
+   A clear that matches the displayed product raises a dropout marker on the
+   spot, so its preceding 10 events are captured at the moment of the mistake
+   rather than reconstructed afterwards. */
+
+export type GlbAction = "preload" | "clear";
+
+export function logGlb(action: GlbAction, path: string, id: string, by: string): void {
+  if (!PERF) return;
+  const displayed = getProduct();
+  const matches = action === "clear" && id === displayed;
+  logEvent(
+    "glb",
+    action,
+    `${path} by=${by} id=${id} displayed=${displayed}` +
+      (matches ? "  *** MATCHES-DISPLAYED ***" : ""),
+  );
+  if (matches) {
+    sink?.mark?.("glb-clear-on-displayed", `${path} cleared by ${by} while displayed`);
+  }
 }

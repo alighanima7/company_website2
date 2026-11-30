@@ -149,20 +149,55 @@ export default function GlProbe(): null {
     L.frame = info.render.frame;
     L.t = now;
 
+    /* MOUNTED vs VISIBLE. The old single count came from traverseVisible,
+       which conflates three different events: the subtree unmounting (a real
+       suspend), a parent group being hidden (four scenes mount
+       `<group visible={false}>` and flip it on entrance, so a healthy mount
+       reads as 4 -> 0 -> 4), and a material changing type. Counting both ways
+       separates them: mounted>0 with visible==0 is a VISIBILITY event and
+       nothing has suspended. `hiddenBy` names the first invisible ancestor,
+       which is the thing to go and look at. */
     let meshes = 0;
-    state.scene.traverseVisible((obj) => {
+    let mounted = 0;
+    let hiddenBy = "";
+    const isSolid = (obj: THREE.Object3D): boolean => {
       const mesh = obj as THREE.Mesh;
-      if (mesh.isMesh !== true) return;
+      if (mesh.isMesh !== true) return false;
       const mat = mesh.material as THREE.Material | THREE.Material[];
       const type = Array.isArray(mat) ? mat[0]?.type : mat.type;
-      if (type === "MeshStandardMaterial" || type === "MeshPhysicalMaterial") meshes += 1;
+      return type === "MeshStandardMaterial" || type === "MeshPhysicalMaterial";
+    };
+    state.scene.traverse((obj) => {
+      if (!isSolid(obj)) return;
+      mounted += 1;
+      let node: THREE.Object3D | null = obj;
+      let blocker: THREE.Object3D | null = null;
+      while (node !== null && node !== state.scene) {
+        if (!node.visible) blocker = node;
+        node = node.parent;
+      }
+      if (blocker === null) meshes += 1;
+      else if (hiddenBy === "") {
+        hiddenBy = blocker.name === "" ? `${blocker.type}#${String(blocker.id)}` : blocker.name;
+      }
     });
     diag.meshes = meshes;
+    diag.meshesMounted = mounted;
+    diag.hiddenBy = hiddenBy;
+    /* The label now says WHICH of the two it is. A real suspend is reported
+       by SuspenseProbe from inside the boundary's own fallback; this counter
+       only ever claims what it can actually see. */
     if (L.meshes > 0 && meshes === 0) {
-      bumpDiag("suspenseDrops");
-      logEvent("scene", "suspense:fallback", `solid meshes ${String(L.meshes)} -> 0`);
+      bumpDiag("visibleMeshDrops");
+      logEvent(
+        "scene",
+        mounted > 0 ? "visible:hidden" : "visible:unmounted",
+        mounted > 0
+          ? `${String(L.meshes)} -> 0 visible, ${String(mounted)} still MOUNTED, hiddenBy=${hiddenBy}`
+          : `${String(L.meshes)} -> 0, nothing mounted (subtree gone)`,
+      );
     } else if (L.meshes === 0 && meshes > 0) {
-      logEvent("scene", "suspense:resolved", `solid meshes 0 -> ${String(meshes)}`);
+      logEvent("scene", "visible:restored", `0 -> ${String(meshes)} visible`);
     }
     L.meshes = meshes;
 
@@ -189,7 +224,9 @@ export default function GlProbe(): null {
         if (one !== undefined && one.transparent && one.opacity < lowOpacity) lowOpacity = one.opacity;
       });
       const signature =
-        `meshes=${String(meshes)} minOpacity=${lowOpacity.toFixed(2)} ` +
+        `mounted=${String(mounted)} visible=${String(meshes)} ` +
+        `minOpacity=${lowOpacity.toFixed(2)} ` +
+        `hiddenBy=${hiddenBy === "" ? "-" : hiddenBy} ` +
         `hiddenGroups=${hidden.length === 0 ? "none" : hidden.join(",")}`;
       if (signature !== sceneSample.current.signature) {
         sceneSample.current.signature = signature;

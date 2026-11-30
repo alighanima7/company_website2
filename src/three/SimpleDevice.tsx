@@ -7,6 +7,8 @@ import * as THREE from "three";
 import { motionState } from "../motion";
 import { bumpDiag, noteDiag, timedFrame } from "../perf/probe";
 import { markStageLoading, markStageReady, showroomState } from "../showroom";
+import { suspenseFallback } from "../perf/SuspenseProbe";
+import { logGlb } from "../perf/timeline";
 import { SCENE, useTheme } from "../theme";
 import { StageGlow } from "./FmcDevice";
 
@@ -60,6 +62,7 @@ const CONFIGS: Record<SimpleDeviceId, SimpleConfig> = {
 /** Warm one GLB ahead of selection, same contract as preloadFmc. */
 export function preloadSimple(id: SimpleDeviceId): void {
   bumpDiag("glbLoads");
+  logGlb("preload", CONFIGS[id].url, id, "preloadSimple");
   useGLTF.preload(CONFIGS[id].url, false, true);
 }
 
@@ -67,6 +70,7 @@ export function preloadSimple(id: SimpleDeviceId): void {
 export function clearSimple(id: SimpleDeviceId): void {
   bumpDiag("glbClears");
   noteDiag("lastClear", id);
+  logGlb("clear", CONFIGS[id].url, id, "clearSimple");
   useGLTF.clear(CONFIGS[id].url);
 }
 
@@ -83,7 +87,7 @@ export function SimpleDevice({
   const mode = useTheme();
   const glow = SCENE[mode].stageGlow;
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={suspenseFallback(`simple:${id}`)}>
       {stageGlow && glow !== null && <StageGlow color={glow} />}
       <SimpleModel id={id} />
     </Suspense>

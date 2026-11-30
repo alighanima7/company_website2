@@ -1,3 +1,5 @@
+import { execSync } from "node:child_process";
+
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
 import type { Plugin } from "vite";
@@ -93,6 +95,23 @@ function deploymentMeta(): Plugin {
   };
 }
 
+/**
+ * Build identity stamped into the ?perf=1 timeline log's first line, so logs
+ * captured from different builds (laptop vs phone, dev vs production, before
+ * vs after a fix) can never be confused for one another. `-dirty` marks a
+ * build made from a working tree with uncommitted changes - which is most of
+ * them during an investigation, and exactly the thing you need to know.
+ */
+function gitCommit(): string {
+  try {
+    const sha = execSync("git rev-parse --short HEAD", { encoding: "utf8" }).trim();
+    const dirty = execSync("git status --porcelain", { encoding: "utf8" }).trim() !== "";
+    return `${sha}${dirty ? "-dirty" : ""}`;
+  } catch {
+    return "unknown";
+  }
+}
+
 export default defineConfig(({ mode }) => {
   // Empty prefix: HERO_MEDIA is a BUILD switch, not a client env var, so it
   // deliberately carries no VITE_ prefix and reaches the app only through the
@@ -109,6 +128,9 @@ export default defineConfig(({ mode }) => {
     define: {
       /* A literal boolean, so the dead branch is ELIMINATED, not just skipped. */
       __HERO_MEDIA__: JSON.stringify(heroMedia),
+      /* Read by the ?perf=1 timeline log header only. */
+      __GIT_COMMIT__: JSON.stringify(gitCommit()),
+      __HERO_MEDIA_LABEL__: JSON.stringify(heroMedia ? "on" : "off"),
     },
     plugins: [react(), deploymentMeta()],
     build: {

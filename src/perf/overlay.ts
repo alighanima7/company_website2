@@ -328,6 +328,7 @@ function tick(now: number): void {
   // rendering, which only a per-frame observer can distinguish from rAF
   // itself having stopped.
   checkFrameDropout(now);
+  checkHiddenDropout(now);
   const dt = last === 0 ? 0 : now - last;
   last = now;
   // Skip the first frame and any tab-switch gap, which are not stutter.
@@ -506,6 +507,92 @@ function checkFrameDropout(now: number): void {
   }
 }
 
+/* ── Dropout definition 3: MOUNTED BUT INVISIBLE ───────────────────────────
+   The first two detectors are blind to the bug this investigation is chasing.
+   A model that is mounted and rendering, but whose group has been hidden,
+   keeps the frame counter advancing and the canvas fully opaque — so
+   "no-frames" and "not-opaque" both stay quiet while the product is gone from
+   the screen for ~0.3s.
+
+   This watches for solid meshes being MOUNTED while none are VISIBLE, on a
+   route that is supposed to be staging something. The grace window matches
+   the others (>100ms), which also lets a legitimate entrance through: the
+   four scenes that mount `<group visible={false}>` flip it on their first
+   frame, well inside 100ms. */
+
+const DROPOUT_HIDDEN_MS = 100;
+let hiddenSince = 0;
+
+function checkHiddenDropout(now: number): void {
+  const staging = loopMode === "always";
+  const hidden = diag.meshesMounted > 0 && diag.meshes === 0;
+  if (!hidden || !staging || document.visibilityState !== "visible") {
+    if (hiddenSince !== 0 && dropoutOpen) {
+      dropoutOpen = false;
+      logEvent("dropout", "recovered", "solid meshes visible again");
+    }
+    hiddenSince = 0;
+    return;
+  }
+  if (hiddenSince === 0) {
+    hiddenSince = now;
+    return;
+  }
+  if (now - hiddenSince > DROPOUT_HIDDEN_MS) {
+    emitDropout(
+      "mounted-but-hidden",
+      `${String(diag.meshesMounted)} solid meshes mounted, 0 visible for ` +
+        `${(now - hiddenSince).toFixed(0)}ms, hiddenBy=${diag.hiddenBy === "" ? "?" : diag.hiddenBy}`,
+    );
+  }
+}
+
+/* ── Scrollbar-flip forensics ──────────────────────────────────────────────
+   A viewport width change of exactly the scrollbar width means the document
+   gained or lost a page scrollbar, and every one of those reallocates the
+   drawing buffer and all post-processing targets. On the showroom — which is
+   `position: fixed` and must never scroll — it should be impossible.
+
+   So when the canvas CSS width moves, this records the document's scroll
+   geometry, the overflow that governs it, and the three elements sticking out
+   furthest past the viewport, with their overflow in px. That names the
+   culprit instead of leaving "something scrolls" as the conclusion. Rare
+   event, so the DOM walk costs nothing in steady state. */
+
+function overflowAudit(): string {
+  const root = document.scrollingElement ?? document.documentElement;
+  const scrollH = root.scrollHeight;
+  const clientH = root.clientHeight;
+  const bits = [
+    `scrollHeight=${String(scrollH)} clientHeight=${String(clientH)}`,
+    `overflowBy=${String(Math.max(0, scrollH - clientH))}px`,
+    `showroomAttr=${String(document.body.hasAttribute("data-showroom"))}`,
+    `htmlOverflow=${getComputedStyle(document.documentElement).overflow}`,
+    `bodyOverflow=${getComputedStyle(document.body).overflow}`,
+  ];
+  if (scrollH > clientH) {
+    const offenders: Array<{ sel: string; by: number }> = [];
+    for (const el of document.body.querySelectorAll<HTMLElement>("*")) {
+      const style = getComputedStyle(el);
+      if (style.position === "fixed" || style.display === "none") continue;
+      const by = Math.round(el.getBoundingClientRect().bottom - clientH);
+      if (by > 0) {
+        const id = el.id === "" ? "" : `#${el.id}`;
+        const cls = el.className === "" ? "" : `.${String(el.className).split(" ")[0] ?? ""}`;
+        offenders.push({ sel: `${el.tagName.toLowerCase()}${id}${cls}`, by });
+      }
+    }
+    offenders.sort((a, b) => b.by - a.by);
+    bits.push(
+      `offenders=[${offenders
+        .slice(0, 3)
+        .map((o) => `${o.sel}+${String(o.by)}px`)
+        .join(", ")}]`,
+    );
+  }
+  return bits.join(" ");
+}
+
 /* ── DOM-side state sampling (4Hz, logged on CHANGE only) ──────────────────
    Everything the canvas cannot see about itself: its own CSS compositing
    state, the DOM poster the showroom cross-fades, and the hero plate's video
@@ -515,6 +602,8 @@ function checkFrameDropout(now: number): void {
 
 let domSignature = "";
 let videoSignature = "";
+/** Canvas CSS-width changes — each one reallocates the drawing buffer. */
+let scrollbarFlips = 0;
 
 function sampleDom(): void {
   const stage = document.querySelector(".stage:not(.stage-flat)");
@@ -529,8 +618,31 @@ function sampleDom(): void {
       `buffer=${String(canvas.width)}x${String(canvas.height)} ` +
       `css=${String(canvas.clientWidth)}x${String(canvas.clientHeight)} dpr=${String(window.devicePixelRatio)}`;
     if (signature !== domSignature) {
+      const prevWidth = domSignature.match(/css=(\d+)x/)?.[1];
       domSignature = signature;
       logEvent("canvas", "css", signature);
+      // A width change is the scrollbar appearing or disappearing: audit the
+      // document's scroll geometry while the state is still live.
+      const nextWidth = signature.match(/css=(\d+)x/)?.[1];
+      // R3F's canvas starts at the HTML default 300x150 and grows to its real
+      // size on first mount. That is one legitimate width change per session,
+      // not a scrollbar, and counting it buried the real signal.
+      const grewFromDefault = prevWidth === "300";
+      if (
+        prevWidth !== undefined &&
+        nextWidth !== undefined &&
+        prevWidth !== nextWidth &&
+        !grewFromDefault
+      ) {
+        scrollbarFlips += 1;
+        logEvent(
+          "canvas",
+          "widthFlip",
+          `${prevWidth} -> ${nextWidth}px  ${overflowAudit()}`,
+        );
+      } else if (grewFromDefault) {
+        logEvent("canvas", "firstSizing", `300 -> ${String(nextWidth)}px (not a flip)`);
+      }
     }
     // The second dropout definition, checked here because this is where the
     // computed value is already in hand.
@@ -662,7 +774,10 @@ function buildLog(): string {
   const all = eventsInOrder();
   const t0 = all[0]?.t ?? 0;
   const head = [
-    `NNS timeline log`,
+    // FIRST LINE = build identity. Logs get captured on a laptop and a phone,
+    // from dev and production builds, before and after a fix — without this
+    // they are indistinguishable once they leave the device.
+    `NNS timeline  build=${__GIT_COMMIT__}  hero_media=${__HERO_MEDIA_LABEL__}  mode=${import.meta.env.MODE}`,
     `captured     ${new Date().toISOString()}`,
     `url          ${location.href}`,
     `ua           ${navigator.userAgent}`,
@@ -679,7 +794,9 @@ function buildLog(): string {
     `  bufferResizes=${String(diag.bufferResizes)} cssResizes=${String(diag.cssResizes)} lastBuffer=${diag.lastBuffer}`,
     `  framesSkipped=${String(diag.framesSkipped)} longestSkipRun=${String(diag.longestSkipRun)}`,
     `  longFrames=${String(diag.longFrames)} maxFrameMs=${String(diag.maxFrameMs)}`,
-    `  meshes=${String(diag.meshes)} suspenseDrops=${String(diag.suspenseDrops)} envRegens=${String(diag.envRegens)}`,
+    `  meshes visible=${String(diag.meshes)} mounted=${String(diag.meshesMounted)} hiddenBy=${diag.hiddenBy === "" ? "-" : diag.hiddenBy}`,
+    `  visibleMeshDrops=${String(diag.visibleMeshDrops)} envRegens=${String(diag.envRegens)}`,
+    `  scrollbarFlips=${String(scrollbarFlips)}  (canvas CSS width changes = drawing-buffer reallocations)`,
     ``,
   ];
   if (lastDropout !== null) head.push(`-- most recent dropout, with the 10 events before it --`, lastDropout, ``);
@@ -954,7 +1071,9 @@ function render(): void {
       `   canvasSwap ${String(diag.canvasSwaps)}`,
     `  frames NOT redrawn ${String(diag.framesSkipped)} (run ${String(diag.longestSkipRun)})`,
     `  long frames ${String(diag.longFrames)} max ${String(diag.maxFrameMs)}ms`,
-    `  meshes ${String(diag.meshes)}  suspenseDrops ${String(diag.suspenseDrops)}`,
+    `  meshes vis/mounted ${String(diag.meshes)}/${String(diag.meshesMounted)}` +
+      `${diag.hiddenBy === "" ? "" : ` hiddenBy=${diag.hiddenBy}`}`,
+    `  visibleMeshDrops ${String(diag.visibleMeshDrops)}  widthFlips ${String(scrollbarFlips)}`,
     `  resize buf/css ${String(diag.bufferResizes)}/${String(diag.cssResizes)}  ${diag.lastBuffer}`,
     `  glb load/clear ${String(diag.glbLoads)}/${String(diag.glbClears)}` +
       `${diag.lastClear === "" ? "" : ` (${diag.lastClear})`}`,
@@ -1151,7 +1270,26 @@ export function mount(): void {
       dropoutOpen = false;
       emitDropout(kind, detail);
     },
-    stats: () => ({ events: ring.length, dropped: ringDropped, dropouts, lastDropout, loopMode }),
+    stats: () => ({
+      events: ring.length,
+      dropped: ringDropped,
+      dropouts,
+      lastDropout,
+      loopMode,
+      scrollbarFlips,
+      visibleMeshDrops: diag.visibleMeshDrops,
+      meshes: diag.meshes,
+      meshesMounted: diag.meshesMounted,
+      hiddenBy: diag.hiddenBy,
+      glbClears: diag.glbClears,
+      glbLoads: diag.glbLoads,
+      build: __GIT_COMMIT__,
+    }),
+    /** Count matching event lines — the repro harness asserts on these. */
+    count: (pattern: string) => {
+      const re = new RegExp(pattern);
+      return eventsInOrder().filter((e) => re.test(`${e.cat} ${e.label} ${e.data}`)).length;
+    },
     log_text: () => buildLog(),
   };
 

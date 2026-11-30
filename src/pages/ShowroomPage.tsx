@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { JSX, PointerEvent as ReactPointerEvent } from "react";
 
 import { COPY, productFeatures, PRODUCTS_PAGE, VISIBLE_PRODUCTS } from "../content";
 import type { Product } from "../content";
 import { useLocale } from "../locale";
+import { logEvent } from "../perf/timeline";
 import { motionState } from "../motion";
 import { setProduct } from "../productState";
 import type { ProductId } from "../productState";
@@ -92,6 +93,10 @@ function resetViewSoon(): void {
   showroomState.lastInteract = performance.now() - (IDLE_RETURN_AFTER_S + 1) * 1000;
 }
 
+/** Monotonic id for each warm/evict run, so a stale closure firing
+ *  after a navigation is identifiable in the timeline. */
+let warmRuns = 0;
+
 export function ShowroomPage(): JSX.Element {
   const l = useLocale();
   const isRTL = l === "ar";
@@ -119,7 +124,16 @@ export function ShowroomPage(): JSX.Element {
   // the stage's touch-action — and MUST come off on any route change,
   // including back/forward and direct loads of other routes. The cleanup
   // runs on unmount, which React guarantees for every one of those paths.
-  useEffect(() => {
+  // useLayoutEffect, NOT useEffect: a post-paint effect let the browser
+  // paint at least one frame with the document still scrollable, so the
+  // 15px scrollbar appeared and then vanished when `overflow: hidden`
+  // landed. That resized the viewport (measured: canvas CSS width flipping
+  // 1521 <-> 1536), which fires R3F's ResizeObserver and reallocates the
+  // drawing buffer AND every post-processing render target — twice per
+  // showroom visit, on the one route that must never scroll at all.
+  // A layout effect runs in the same commit, before paint, so no frame is
+  // ever painted in the scrollable state.
+  useLayoutEffect(() => {
     document.body.setAttribute("data-showroom", "");
     showroomState.active = true;
     return () => {
@@ -403,12 +417,18 @@ export function ShowroomPage(): JSX.Element {
       cancelIdleCallback?: (id: number) => void;
     };
     let cancelled = false;
+    warmRuns += 1;
+    const run = warmRuns;
+    logEvent("warm", "scheduled", `run=${String(run)} index=${String(index)} selected=${selected}`);
     const warm = async (): Promise<void> => {
       // Hard guard: an idle callback that fires AFTER the visitor has left
       // for a detail page must never evict — if they jumped to a product
       // that is not one of this showroom's neighbours, the clear would
       // land on the model the detail page is displaying and re-suspend it.
-      if (cancelled || getProductParam() !== null) return;
+      if (cancelled || getProductParam() !== null) {
+        logEvent("warm", "cancelled", `run=${String(run)} at=entry`);
+        return;
+      }
       // The dispatch table lives on the 3D side (it imports the device
       // components, hence three + drei): importing it statically from here
       // shipped the whole 3D graph to every route. By the time this runs
@@ -416,13 +436,27 @@ export function ShowroomPage(): JSX.Element {
       // memory and the await is a cache lookup — but re-check the guards
       // across it all the same.
       const cache = await import("../three/glbCache");
-      if (cancelled || getProductParam() !== null) return;
+      if (cancelled || getProductParam() !== null) {
+        logEvent("warm", "cancelled", `run=${String(run)} at=after-import`);
+        return;
+      }
       const n = VISIBLE_PRODUCTS.length;
       const keep = new Set<ProductId>();
       for (const delta of [0, 1, -1]) {
         const p = VISIBLE_PRODUCTS[(index + delta + n) % n];
         if (p !== undefined) keep.add(p.id);
       }
+      // The whole policy, written down before it acts: the run id, the
+      // selection it was CREATED under (this closure can outlive a
+      // navigation), and the exact keep set. Hypothesis (a) — that the
+      // evict races the displayed model — is confirmed or refuted by
+      // comparing `selected` here against the `displayed=` field the glb
+      // ledger stamps on every clear.
+      logEvent(
+        "warm",
+        "decide",
+        `run=${String(run)} index=${String(index)} selected=${selected} keep=[${[...keep].join(",")}]`,
+      );
       for (const p of VISIBLE_PRODUCTS) {
         if (keep.has(p.id)) {
           if (p.id !== selected) cache.preloadProduct(p.id);

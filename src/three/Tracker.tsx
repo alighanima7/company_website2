@@ -10,6 +10,8 @@ import { lerp, motionState, phase } from "../motion";
 import { bumpDiag, FLAGS, noteDiag, timedFrame } from "../perf/probe";
 import { markStageLoading, markStageReady, showroomState } from "../showroom";
 import { useIsMobile, useViewportTier } from "../responsive";
+import { suspenseFallback } from "../perf/SuspenseProbe";
+import { logGlb } from "../perf/timeline";
 import { SCENE, useTheme } from "../theme";
 
 /**
@@ -45,6 +47,7 @@ const CYCLE = 11;
  *  2.5 MB it might never render. */
 export function preloadTracker(): void {
   bumpDiag("glbLoads");
+  logGlb("preload", MODEL_URL, "tracker", "preloadTracker");
   useGLTF.preload(MODEL_URL, false, true);
 }
 
@@ -52,6 +55,7 @@ export function preloadTracker(): void {
 export function clearTracker(): void {
   bumpDiag("glbClears");
   noteDiag("lastClear", "tracker");
+  logGlb("clear", MODEL_URL, "tracker", "clearTracker");
   useGLTF.clear(MODEL_URL);
 }
 
@@ -87,7 +91,7 @@ const SPOT_WAVE = new Map<string, 0 | 1>(SPOTS.map((s) => [s.id, s.wave]));
  *  lights and the page DOM never wait on it. */
 export function Tracker(): JSX.Element {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={suspenseFallback("tracker")}>
       <TrackerModel />
     </Suspense>
   );

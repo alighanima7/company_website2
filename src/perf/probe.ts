@@ -165,10 +165,19 @@ export interface Diag {
   longestSkipRun: number;
   longFrames: number;
   maxFrameMs: number;
-  /** Solid meshes currently in the scene — 0 means the Suspense fallback
-   *  is showing (a GLB cache eviction or a re-suspend). */
+  /** Solid meshes currently VISIBLE in the scene. */
   meshes: number;
-  suspenseDrops: number;
+  /** Solid meshes MOUNTED, visible or not. `meshesMounted > 0` while
+   *  `meshes === 0` means something hid a group — NOT a suspend. Separating
+   *  these two is the whole reason `suspenseDrops` was renamed: that counter
+   *  was built on the visible count and was read for years as a suspend
+   *  count, which it never was. */
+  meshesMounted: number;
+  /** First invisible ancestor blocking the solid meshes, or "". */
+  hiddenBy: string;
+  /** Transitions of VISIBLE solid meshes to zero. Says nothing about
+   *  suspension on its own — SuspenseProbe reports that directly. */
+  visibleMeshDrops: number;
   /** GLB loader-cache traffic: a clear of the ACTIVE model is a bug. */
   glbLoads: number;
   glbClears: number;
@@ -192,7 +201,9 @@ export const diag: Diag = {
   longFrames: 0,
   maxFrameMs: 0,
   meshes: 0,
-  suspenseDrops: 0,
+  meshesMounted: 0,
+  hiddenBy: "",
+  visibleMeshDrops: 0,
   glbLoads: 0,
   glbClears: 0,
   lastClear: "",

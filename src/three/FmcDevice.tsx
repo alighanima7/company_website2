@@ -8,7 +8,7 @@ import { FMC130_CALLOUTS, FMC920_CALLOUTS, FMC920NEW_CALLOUTS, GALILEOSKY_CALLOU
 import type { PartCallout } from "../content";
 import { getLocale, useLocale } from "../locale";
 import { dampK, lerp, motionState, phase } from "../motion";
-import { bumpDiag, FLAGS, noteDiag, timedFrame } from "../perf/probe";
+import { bumpDiag, FLAGS, noteDiag, PERF, timedFrame } from "../perf/probe";
 import { dampProductScroll, productScroll } from "../productScroll";
 import {
   clearShowroomLabels,
@@ -18,6 +18,8 @@ import {
   showroomState,
 } from "../showroom";
 import type { ShowroomLabel } from "../showroom";
+import { suspenseFallback } from "../perf/SuspenseProbe";
+import { logEvent, logGlb } from "../perf/timeline";
 import { useIsMobile, useViewportTier } from "../responsive";
 import { SCENE, useTheme } from "../theme";
 
@@ -216,6 +218,7 @@ const CONFIGS: Record<FmcId, FmcConfig> = {
  *  meshopt ON (bundled). */
 export function preloadFmc(id: FmcId): void {
   bumpDiag("glbLoads");
+  logGlb("preload", CONFIGS[id].url, id, "preloadFmc");
   useGLTF.preload(CONFIGS[id].url, false, true);
 }
 
@@ -223,6 +226,7 @@ export function preloadFmc(id: FmcId): void {
 export function clearFmc(id: FmcId): void {
   bumpDiag("glbClears");
   noteDiag("lastClear", id);
+  logGlb("clear", CONFIGS[id].url, id, "clearFmc");
   useGLTF.clear(CONFIGS[id].url);
 }
 
@@ -333,7 +337,7 @@ export function FmcDevice({
   const mode = useTheme();
   const glow = SCENE[mode].stageGlow;
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={suspenseFallback(`fmc:${id}`)}>
       {stageGlow && glow !== null && <StageGlow color={glow} />}
       <FmcModel id={id} showChips={showChips} {...(explode !== undefined ? { explode } : {})} />
     </Suspense>
@@ -366,6 +370,35 @@ function FmcModel({
   const tier = useViewportTier();
 
   const gltf = useGLTF(cfg.url, false, true);
+
+  /* ── ?perf=1 forensics (no behaviour change) ───────────────────────────
+     Three facts the flicker investigation needs and could not get: whether
+     this component instance actually unmounted, which of the teardown
+     effect's deps moved, and which prop/identity change triggered a given
+     re-render. All three are refs + log lines; nothing here affects what is
+     rendered. */
+  const teardownDeps = useRef<{
+    scene: THREE.Object3D;
+    materials: Record<string, THREE.Material>;
+    url: string;
+  } | null>(null);
+  const propSig = useRef("");
+
+  useEffect(() => {
+    logEvent("scene", "FmcModel:mount", `id=${id} url=${cfg.url}`);
+    return () => {
+      logEvent("scene", "FmcModel:unmount", `id=${id} url=${cfg.url}`);
+    };
+  }, [id, cfg.url]);
+
+  const sig =
+    `id=${id} theme=${mode} locale=${locale} mobile=${String(isMobile)} ` +
+    `tier=${tier} explode=${String(explodeProp)} chips=${String(chipsLive)}`;
+  if (PERF && sig !== propSig.current) {
+    const before = propSig.current;
+    propSig.current = sig;
+    if (before !== "") logEvent("props", "FmcModel", sig);
+  }
 
   // Showroom poster crossfade: this component mounting MEANS the GLB is
   // decoded and the first real frame is imminent. No-op outside showroom.
@@ -595,6 +628,23 @@ function FmcModel({
     const scene = gltf.scene;
     const materials = gltf.materials;
     const url = cfg.url;
+    /* FORENSICS (?perf=1 only, no behaviour change): this cleanup runs on ANY
+       dep change, not only on unmount, and it clears the loader cache. Which
+       dep moved decides whether that clear was a correct unmount eviction or
+       an invalidation of the entry this component is about to read again, so
+       the timeline records the comparison rather than leaving it to be
+       inferred. A `teardown:armed` line following a `teardown:clear` means the
+       component did NOT unmount — it re-ran. */
+    const prev = teardownDeps.current;
+    if (prev !== null) {
+      const changed = [
+        prev.scene === scene ? null : "scene",
+        prev.materials === materials ? null : "materials",
+        prev.url === url ? null : `url(${prev.url} -> ${url})`,
+      ].filter((c) => c !== null);
+      logEvent("glb", "teardown:armed", `id=${id} changed=[${changed.join(", ")}]`);
+    }
+    teardownDeps.current = { scene, materials, url };
     return () => {
       scene.traverse((obj) => {
         const mesh = obj as THREE.Mesh;
@@ -610,9 +660,10 @@ function FmcModel({
         std.emissiveMap?.dispose();
         material.dispose();
       });
+      logGlb("clear", url, id, "FmcModel:teardown-effect");
       useGLTF.clear(url);
     };
-  }, [gltf.scene, gltf.materials, cfg.url]);
+  }, [gltf.scene, gltf.materials, cfg.url, id]);
 
   useFrame(timedFrame("frame:fmc", (state, dt) => {
     const t = state.clock.elapsedTime;

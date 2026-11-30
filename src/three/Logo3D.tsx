@@ -8,6 +8,7 @@ import { homeScroll } from "../homeScroll";
 import { motionState, phase } from "../motion";
 import { FLAGS, timedFrame } from "../perf/probe";
 import { useIsMobile } from "../responsive";
+import { suspenseFallback } from "../perf/SuspenseProbe";
 import { SCENE, useTheme } from "../theme";
 
 /**
@@ -39,7 +40,7 @@ const LOGO_SPAN = 2.3;
 
 export function Logo3D(): JSX.Element {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={suspenseFallback("logo")}>
       <LogoModel />
     </Suspense>
   );

@@ -153,6 +153,18 @@ export const heroBand: {
   visible: boolean;
   phase: number;
   mode: PlateMode;
+  /** Runway progress, 0 at the top of the band to 1 where it releases. */
+  p: number;
+  /** Eased assembly, 0 (fully exploded) → 1 (assembled). Scroll-driven and
+   *  reversible; deliberately NOT derived from the video clock. */
+  assemble: number;
+  /** Release progress across the last 15% of the runway, 0 → 1. Moves the
+   *  plate and the emblem's anchor by the SAME amount, from the same rAF
+   *  read, so the emblem cannot slide off the platform. */
+  release: number;
+  /** Headline opacity, faded out before the hold so the emblem has the
+   *  plate to itself. */
+  headline: number;
   /** Bottom of the band's copy, as a fraction of the VIEWPORT height —
    *  measured, not assumed. The emblem is fitted BELOW it, so "the headline
    *  never overlaps the logo" is a structural property rather than a tuned
@@ -169,23 +181,36 @@ export const heroBand: {
   visible: true,
   phase: 0,
   mode: "css",
+  p: 0,
+  assemble: 0,
+  release: 0,
+  headline: 1,
   copyBottom: 0.3,
   syncVideo: null,
 };
 
-/* The plate's opacity is decided by the Home scroll (HomePage) but written to
-   the DOM by the layer that owns the element (HeroPlate), which also owns the
-   hide/pause ORDERING. One publisher, one writer, one listener. */
-let plateSink: ((value: number) => void) | null = null;
+/* The plate's pose is decided by the runway (attachHeroScroll, below) but
+   written to the DOM by the layer that owns the element (HeroPlate), which
+   also owns the hide/pause ORDERING. One publisher, one writer, one listener.
 
-export function setPlateOpacitySink(fn: ((value: number) => void) | null): void {
+   It carries BOTH opacity and translate: the release slides the plate off the
+   top rather than cross-fading it, and the fallback path (reduced motion, or
+   if the slide ever has to go) uses the opacity instead. */
+export interface PlatePose {
+  readonly opacity: number;
+  /** CSS pixels, negative = up. */
+  readonly translateY: number;
+}
+
+let plateSink: ((pose: PlatePose) => void) | null = null;
+
+export function setPlateSink(fn: ((pose: PlatePose) => void) | null): void {
   plateSink = fn;
 }
 
-export function writePlateOpacity(value: number): void {
-  const v = value < 0 ? 0 : value > 1 ? 1 : value;
-  heroBand.plateOpacity = v;
-  plateSink?.(v);
+export function writePlate(pose: PlatePose): void {
+  heroBand.plateOpacity = pose.opacity;
+  plateSink?.(pose);
 }
 
 /** Reset on leaving Home, so a later visit starts from the top of the film
@@ -195,6 +220,131 @@ export function resetHeroBand(): void {
   heroBand.visible = true;
   heroBand.phase = 0;
   heroBand.mode = "css";
+  heroBand.p = 0;
+  heroBand.assemble = 0;
+  heroBand.release = 0;
+  heroBand.headline = 1;
   heroBand.copyBottom = 0.3;
   heroBand.syncVideo = null;
+}
+
+/* ── The runway ───────────────────────────────────────────────────────────
+   One passive scroll listener that only raises a flag, and one rAF that does
+   all the reading and writing. That shape matters twice over:
+
+     · a scroll burst costs ONE layout read per frame, not one per event;
+     · the plate's transform and the emblem's anchor are computed from the
+       SAME scroll value in the SAME frame, so they move together. They may
+       both trail the OS scroll by a frame, but they cannot trail EACH OTHER
+       — which is the only thing that would let the emblem slide off the
+       platform. (This is why the plate is not handed to a CSS
+       scroll-timeline: that would put it on the compositor's clock while the
+       emblem stayed on rAF, and in Chrome they would visibly diverge.)
+
+   Progress comes from the TRACK's own rect, never from window.innerHeight,
+   so an iOS toolbar changing the visual viewport cannot move it. */
+
+/** Slow at both ends: the parts drift apart gently near the extremes and
+ *  move fastest mid-stroke, which is what makes a scrub feel attached to the
+ *  finger rather than to a timer. */
+function easeInOutCubic(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function smoothstep(p: number, a: number, b: number): number {
+  const t = clamp01((p - a) / (b - a));
+  return t * t * (3 - 2 * t);
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+/** Assembly finishes here; the rest of the runway holds, then releases. */
+const HOLD_FROM = 0.85;
+
+export function attachHeroScroll(
+  track: HTMLElement,
+  band: HTMLElement,
+  panel: HTMLElement | null,
+  cue: HTMLElement | null,
+): () => void {
+  let frame = 0;
+  let stopped = false;
+  let painted = -1;
+  let paintedCue = -1;
+  /* Cue opacity, decided inside the branch below: with no runway there is
+     no scrub for it to respond to, and `p` is pinned at 1 — the formula
+     would read that as "finished" and hide a cue that should stay
+     readable while the band scrolls away normally. */
+  let cueOpacity = 1;
+
+  const tick = (): void => {
+    frame = 0;
+    if (stopped) return;
+    const bandPx = Math.max(1, band.offsetHeight);
+    // The runway is whatever the track has BEYOND the pinned band.
+    const runwayPx = Math.max(0, track.offsetHeight - bandPx);
+    const travelled = -track.getBoundingClientRect().top;
+
+    if (runwayPx === 0) {
+      /* NO RUNWAY — reduced motion, which collapses the track onto the
+         band. There is nothing to scrub: the emblem is static and
+         assembled and the headline stays up.
+
+         The band still has to be dismissed as the visitor scrolls past it.
+         The plate is `position: fixed`, so without this it would sit over
+         Act 2 for the rest of the page. It leaves by FADING over its own
+         height rather than sliding, because sliding a viewport-sized panel
+         is precisely the motion this mode opts out of. */
+      heroBand.p = 1;
+      heroBand.assemble = 1;
+      heroBand.headline = 1;
+      heroBand.release = clamp01(travelled / bandPx);
+      cueOpacity = 1;
+      writePlate({ opacity: 1 - heroBand.release, translateY: 0 });
+    } else {
+      const p = clamp01(travelled / runwayPx);
+      heroBand.p = p;
+      heroBand.assemble = easeInOutCubic(clamp01(p / HOLD_FROM));
+      heroBand.release = clamp01((p - HOLD_FROM) / (1 - HOLD_FROM));
+      heroBand.headline = 1 - smoothstep(p, 0.55, 0.8);
+      cueOpacity = clamp01(1 - p * 7);
+      writePlate({ opacity: 1, translateY: -heroBand.release * bandPx });
+    }
+
+    /* The headline and the cue are painted from this tick rather than from
+       a rAF of their own: both are pure functions of the same scroll read,
+       and a second always-on rAF would burn a frame callback on Home even
+       while nothing is scrolling. Guarded on change so a held scroll writes
+       nothing.
+
+       The cue used to be driven by `homeScroll`, which now holds at 0 for
+       the whole runway — it would have stayed at full opacity through the
+       entire assembly and only died once Act 2 began. It belongs on `p`:
+       "scroll to explore" has been answered the moment the scrub starts. */
+    if (panel !== null && painted !== heroBand.headline) {
+      painted = heroBand.headline;
+      panel.style.opacity = String(heroBand.headline);
+      panel.style.pointerEvents = heroBand.headline < 0.4 ? "none" : "";
+    }
+    if (cue !== null && paintedCue !== cueOpacity) {
+      paintedCue = cueOpacity;
+      cue.style.opacity = String(cueOpacity);
+    }
+  };
+
+  const request = (): void => {
+    if (frame === 0 && !stopped) frame = requestAnimationFrame(tick);
+  };
+
+  tick();
+  window.addEventListener("scroll", request, { passive: true });
+  window.addEventListener("resize", request);
+  return () => {
+    stopped = true;
+    if (frame !== 0) cancelAnimationFrame(frame);
+    window.removeEventListener("scroll", request);
+    window.removeEventListener("resize", request);
+  };
 }

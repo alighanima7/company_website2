@@ -40,20 +40,32 @@ export function dampHomeScroll(dt: number): number {
 }
 
 /**
- * Start tracking: progress runs 0→1 from the document top to the moment
+ * Start tracking: progress runs 0→1 from `getStart()` to the moment
  * `endEl`'s bottom edge reaches the viewport bottom (the map section —
  * everything below it scrolls over a finished, fully-staged film).
+ *
+ * `getStart` is the hero runway's end. Act 2's film must not begin while
+ * Act 1 is still on screen, and once the hero band became a pinned section
+ * over a 160lvh runway that is exactly what a document-top origin did: by
+ * the time the emblem finished assembling, the map had already flown a
+ * third of the way in and was visible THROUGH the transparent hero canvas.
+ * Giving the film its own origin keeps `homeScroll` at 0 for the whole hero
+ * and hands Act 2 its full travel afterwards. A start of 0 reproduces the
+ * document-top behaviour exactly — which is what reduced motion gets for
+ * free, since it collapses the track onto the band and the runway's end is
+ * then the document top.
+ *
  * Returns the detach function; detaching also resets the state so no
  * scroll value leaks into other routes or a later Home visit.
  */
-export function attachHomeScroll(
-  endEl: HTMLElement,
-  onUpdate?: (t: number) => void,
-): () => void {
+export function attachHomeScroll(endEl: HTMLElement, getStart?: () => number): () => void {
   const onScroll = timedCall("scroll:home", (): void => {
-    const end = Math.max(1, endEl.offsetTop + endEl.offsetHeight - window.innerHeight);
-    homeScroll.target = clamp01(window.scrollY / end);
-    onUpdate?.(homeScroll.target);
+    const start = getStart === undefined ? 0 : getStart();
+    const end = Math.max(
+      start + 1,
+      endEl.offsetTop + endEl.offsetHeight - window.innerHeight,
+    );
+    homeScroll.target = clamp01((window.scrollY - start) / (end - start));
   });
   onScroll();
   // A restored scroll position (reload mid-page) starts the film ON its

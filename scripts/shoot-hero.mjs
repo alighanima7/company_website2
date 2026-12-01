@@ -1,9 +1,12 @@
 /**
  * `npm run shoot:hero` — captures the Home hero and the scroll continuity
- * into build/hero-gate3/.
+ * into build/hero-gate4/.
  *
- * Two sets:
+ * Three sets:
  *   hero/      the band itself — both themes x both locales x desktop + phone
+ *   runway/    the scroll-assembled emblem at p = 0, .25, .5, .75, .85 plus
+ *              three frames through the release — the thing Gate 4 added,
+ *              and the only way to see the assembly as a sequence.
  *   scroll/    band top -> band bottom edge -> Act 2 map in view -> back up,
  *              which is where a seam or a pop between the transparent-clear
  *              hero and the opaque-clear map would show.
@@ -22,7 +25,7 @@ import puppeteer from "puppeteer-core";
 const ROOT = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const PORT = 4326;
 const BASE = `http://localhost:${PORT}`;
-const OUT = join(ROOT, "build", "hero-gate3");
+const OUT = join(ROOT, "build", "hero-gate4");
 
 function findChrome() {
   const env = process.env.CHROME_PATH;
@@ -87,6 +90,7 @@ try {
     args: ["--headless=new", "--enable-unsafe-swiftshader", "--use-gl=angle", "--hide-scrollbars"],
   });
   await mkdir(join(OUT, "hero"), { recursive: true });
+  await mkdir(join(OUT, "runway"), { recursive: true });
   await mkdir(join(OUT, "scroll"), { recursive: true });
 
   const page = await browser.newPage();
@@ -121,8 +125,48 @@ try {
     }
   }
 
-  /* ── Set 2: scroll continuity ────────────────────────────────────────── */
-  console.log(`\n[2] scroll continuity  (band -> edge -> Act 2 -> back)`);
+  /* ── Set 2: the runway ───────────────────────────────────────
+     The clip is PAUSED at a fixed frame first. The emblem is scaled by the
+     platform's radius, which the camera dolly sweeps over a 21% range, so
+     an unpinned sequence shows the dolly breathing on top of the assembly
+     and the frames cannot be compared with each other. */
+  console.log(`\n[2] runway  (p = 0 -> 1, assembly then release)`);
+  const STOPS = [0, 0.25, 0.5, 0.75, 0.85, 0.9, 0.95, 1];
+  for (const vp of VIEWPORTS) {
+    for (const theme of THEMES) {
+      for (const locale of LOCALES) {
+        await open(vp, theme, locale);
+        await page
+          .waitForFunction(
+            "(() => { const v = document.querySelector('.hero-plate video');" +
+              " return v === null || v.readyState >= 2; })()",
+            { timeout: 20000 },
+          )
+          .catch(() => undefined);
+        await page.evaluate(
+          "(() => { const v = document.querySelector('.hero-plate video');" +
+            " if (v) { v.pause(); v.currentTime = 2; } })()",
+        );
+        await wait(700);
+        for (const p of STOPS) {
+          await page.evaluate(
+            "(() => { const t = document.querySelector('.home-band-track');" +
+              " const b = document.querySelector('.home-band'); if (!t || !b) return;" +
+              ` window.scrollTo(0, Math.round((t.offsetHeight - b.offsetHeight) * ${String(p)})); })()`,
+          );
+          await wait(900);
+          const tag = String(Math.round(p * 100)).padStart(3, "0");
+          await page.screenshot({
+            path: join(OUT, "runway", `${vp.name}-${theme}-${locale}-p${tag}.png`),
+          });
+        }
+        console.log(`    ${vp.name}/${theme}/${locale}: ${String(STOPS.length)} frames`);
+      }
+    }
+  }
+
+  /* ── Set 3: scroll continuity ────────────────────────────────────────── */
+  console.log(`\n[3] scroll continuity  (band -> edge -> Act 2 -> back)`);
   for (const vp of VIEWPORTS) {
     for (const theme of THEMES) {
       await open(vp, theme, "ar");
@@ -154,7 +198,7 @@ try {
     errors.length === 0 ? "none\n" : errors.join("\n") + "\n",
   );
   console.log(`\n  console errors: ${String(errors.length)}`);
-  console.log(`  written to build/hero-gate3/`);
+  console.log(`  written to build/hero-gate4/`);
 } finally {
   await browser?.close();
   preview.kill();

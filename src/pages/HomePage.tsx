@@ -2,10 +2,9 @@ import { useEffect, useRef } from "react";
 import type { JSX } from "react";
 
 import { BRAND, CONTACT, COPY, DOMAINS, HOME_MAP, STATS } from "../content";
-import { heroBand, resetHeroBand, writePlateOpacity } from "../heroAnchor";
+import { attachHeroScroll, heroBand, resetHeroBand } from "../heroAnchor";
 import { attachHomeScroll } from "../homeScroll";
 import { useLocale } from "../locale";
-import { phase } from "../motion";
 import { hrefFor } from "../router";
 import { Counter } from "../ui/Counter";
 import { initReveals } from "../ui/reveal";
@@ -24,7 +23,8 @@ export function HomePage(): JSX.Element {
   const mapSection = useRef<HTMLElement | null>(null);
   const heroPanel = useRef<HTMLDivElement | null>(null);
   const cueRef = useRef<HTMLDivElement | null>(null);
-  const bandRef = useRef<HTMLElement | null>(null);
+  const bandRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const el = root.current;
@@ -32,21 +32,15 @@ export function HomePage(): JSX.Element {
     const end = mapSection.current;
     let detach: (() => void) | undefined;
     if (end !== null) {
-      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      detach = attachHomeScroll(end, (t) => {
-        // DOM side of the passage, written directly on the passive
-        // listener (no React churn): the hero glass yields before the
-        // logo's Z-flight begins, and the cue dies on first movement.
-        // Reduced motion keeps both fully opaque and readable.
-        if (reduced) return;
-        const panel = heroPanel.current;
-        if (panel !== null) {
-          const o = 1 - phase(t, 0.26, 0.46);
-          panel.style.opacity = String(o);
-          panel.style.pointerEvents = o < 0.4 ? "none" : "";
-        }
-        const cue = cueRef.current;
-        if (cue !== null) cue.style.opacity = String(Math.max(0, 1 - t * 7));
+      /* No DOM callback any more: the band's own elements — the headline
+         and the scroll cue — are written by the runway, which is the only
+         thing that knows `p`. Act 2's film starts where that runway ends,
+         not at the document top. */
+      detach = attachHomeScroll(end, () => {
+        const track = trackRef.current;
+        const band = bandRef.current;
+        if (track === null || band === null) return 0;
+        return Math.max(0, track.offsetTop + track.offsetHeight - band.offsetHeight);
       });
     }
     /* ── The band's own signals ────────────────────────────────────────
@@ -83,33 +77,42 @@ export function HomePage(): JSX.Element {
     const measureCopy = (): void => {
       const copy = heroPanel.current;
       if (copy === null) return;
+      const band = bandRef.current;
+      if (band === null) return;
+      /* Measured RELATIVE TO THE BAND, not to the document. The band is
+         `position: sticky` now, so its viewport rect stops tracking its
+         document offset the moment it pins — the old `rect.bottom +
+         scrollY` form would have grown without bound as the runway was
+         scrolled, and clamped the emblem to its floor on any mid-scroll
+         resize. The band's own height is also the right denominator: the
+         fit is a fraction of the band, and the band is `100lvh`. */
       const rect = copy.getBoundingClientRect();
+      const bandRect = band.getBoundingClientRect();
       heroBand.copyBottom = Math.max(
         0,
-        Math.min(0.75, (rect.bottom + window.scrollY) / Math.max(1, window.innerHeight)),
+        Math.min(0.75, (rect.bottom - bandRect.top) / Math.max(1, band.offsetHeight)),
       );
     };
     measureCopy();
     void document.fonts?.ready.then(measureCopy);
 
-    const onPlate = (): void => {
-      const height = band === null ? window.innerHeight : band.offsetHeight;
-      // Fully faded a little before the band leaves, so the clear is already
-      // opaque by the time anything of Act 2 can be on screen.
-      const travel = Math.max(1, height * 0.85);
-      writePlateOpacity(1 - Math.min(1, Math.max(0, window.scrollY / travel)));
-    };
-    onPlate();
-    window.addEventListener("scroll", onPlate, { passive: true });
-    window.addEventListener("resize", onPlate);
+    /* The runway. One passive listener + one rAF inside heroAnchor drives
+       the assembly, the headline fade and the release — and crucially drives
+       the plate's transform and the emblem's anchor from the SAME scroll
+       read, so they cannot drift apart. */
+    const track = trackRef.current;
+    const detachRunway =
+      track !== null && band !== null
+        ? attachHeroScroll(track, band, heroPanel.current, cueRef.current)
+        : undefined;
+
     window.addEventListener("resize", measureCopy);
 
     return () => {
       reveals?.();
       detach?.();
       io?.disconnect();
-      window.removeEventListener("scroll", onPlate);
-      window.removeEventListener("resize", onPlate);
+      detachRunway?.();
       window.removeEventListener("resize", measureCopy);
       document.body.removeAttribute("data-hero-band");
       resetHeroBand();
@@ -119,19 +122,18 @@ export function HomePage(): JSX.Element {
   return (
     <div className="page page-home" ref={root}>
       {/* ── Act 0: the cinematic band ──────────────────────────────────
-          The plate itself lives in App (below the canvas); this section is
-          the band's BOX — it sizes the scroll runway and carries the copy
-          that sits on the plate. Only the eyebrow and the h1 are here: the
-          dark ceiling they sit on measures 9.1:1 against #F0F6F4 on the
-          worst frame's brightest 1%, while every other zone of the clip
-          fails without a scrim. The sub and the CTAs are the section below,
-          on the themed page. */}
-      <section className="home-band" ref={bandRef}>
-        <div className="band-copy" ref={heroPanel}>
-          <p className="eyebrow reveal">
-            <span className="eyebrow-dot" />
-            {BRAND.licenses[0][l]}
-          </p>
+          The plate itself lives in App (below the canvas). The TRACK is the
+          scroll runway and the BAND is what pins over it — the track's extra
+          height is literally the distance the emblem takes to assemble.
+
+          The h1 is the only thing in here. The dark ceiling it sits on
+          measures 9.1:1 against #F0F6F4 on the worst frame's brightest 1%,
+          while every other zone of the clip fails without a scrim — so the
+          eyebrow, the sub and the CTAs are all in the section below, on the
+          themed page at the page's own contrast. */}
+      <section className="home-band-track" ref={trackRef}>
+        <div className="home-band" ref={bandRef}>
+          <div className="band-copy" ref={heroPanel}>
           {/* The two lines are grid ROWS, so nothing visual separates them
               in the DOM: without the explicit space the heading's text
               serialized as one glued word ("…movementtrack") for copy,
@@ -144,19 +146,27 @@ export function HomePage(): JSX.Element {
             <span>{BRAND.taglineA[l]} </span>
             <span className="accent">{BRAND.taglineB[l]}</span>
           </h1>
-        </div>
+          </div>
 
-        {/* Scroll invitation — parked at the band's foot. */}
-        <div className="scroll-cue" ref={cueRef} aria-hidden="true">
-          <span>{COPY.cue[l]}</span>
-          <span className="mono">SCROLL</span>
-          <span className="cue-line" />
+          {/* Scroll invitation — parked at the band's foot. */}
+          <div className="scroll-cue" ref={cueRef} aria-hidden="true">
+            <span>{COPY.cue[l]}</span>
+            <span className="mono">SCROLL</span>
+            <span className="cue-line" />
+          </div>
         </div>
       </section>
 
       {/* ── The band's other half: everything that needed a scrim is here
              instead, on the themed background at the page's own contrast. */}
       <section className="home-intro">
+        {/* The licence badge lives here, not on the plate: it is not headline
+            material, it cost ~40px of the only dark strip in the frame, and
+            it carries a backdrop-filter that must not sit over the canvas. */}
+        <p className="eyebrow reveal">
+          <span className="eyebrow-dot" />
+          {BRAND.licenses[0][l]}
+        </p>
         <p className="sub reveal">{BRAND.sub[l]}</p>
         <div className="cta-row reveal">
           <a className="btn primary" href={hrefFor("products")}>

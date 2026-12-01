@@ -298,9 +298,19 @@ function HeroClear(): null {
     [gl, mode, route],
   );
 
+  /* Transparent only while the plate still covers something. The release
+     SLIDES the plate off the top rather than fading it, so the flip happens
+     at release === 1 — the moment the plate occupies zero pixels. At that
+     instant the canvas is compositing over `.stage-flat`, which carries the
+     same `p.canvas` colour, so turning the clear opaque changes nothing on
+     screen and Act 2 renders on exactly the background it always did. */
   const wanted = useCallback(
     (): number =>
-      POSTER.on ? 0 : route === "home" && heroBand.plateOpacity > 0 ? 0 : 1,
+      POSTER.on
+        ? 0
+        : route === "home" && heroBand.release < 1 && heroBand.plateOpacity > 0
+          ? 0
+          : 1,
     [route],
   );
 

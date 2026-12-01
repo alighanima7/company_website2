@@ -3018,9 +3018,11 @@ a:focus-visible {
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
-  /* Opacity is written directly by the scroll (see HeroPlate's sink), so no
-     transition: a transition would fight every scroll event. */
-  will-change: opacity;
+  /* Pose is written directly by the runway's rAF (see HeroPlate's sink), so
+     no transition: a transition would fight every frame. The release SLIDES
+     the plate off the top — a cross-fade is what made the Gate 3 exit feel
+     abrupt — and the transform is promoted so the slide is composited. */
+  will-change: transform, opacity;
 }
 @supports (height: 100lvh) {
   /* Match .stage exactly, so an iOS toolbar slide never resizes either. */
@@ -3091,19 +3093,29 @@ a:focus-visible {
 .hero-plate-scrim {
   position: absolute;
   inset: 0 0 auto 0;
-  height: 34%;
-  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0));
+  height: 26%;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.7), rgba(0, 0, 0, 0));
 }
 
 /* ── The band's box ───────────────────────────────────────────────────── */
 
-.home-band {
+/* The runway. The band pins over it while `p` runs 0 → 1; the extra height
+   IS the scroll distance. Everything here is `lvh`, never `svh`/`dvh`: an iOS
+   toolbar sliding must not change the runway's length mid-scrub, or `p` would
+   stop being monotonic in scroll. */
+.home-band-track {
   position: relative;
-  min-height: 100lvh;
+  height: calc(100lvh + 160lvh);
+}
+
+.home-band {
+  position: sticky;
+  top: 0;
+  height: 100lvh;
   display: grid;
   grid-template-rows: auto 1fr;
   justify-items: center;
-  padding: clamp(96px, 13svh, 150px) 4vw 0;
+  padding: clamp(40px, 6lvh, 72px) 4vw 0;
   text-align: center;
 
   /* Scoped dark palette: the plate is dark in BOTH themes, so the copy on it
@@ -3115,8 +3127,29 @@ a:focus-visible {
   --faint: rgba(240, 246, 244, 0.72);
   --signal: #3fd97f;
   --emerald-bright: #3fd97f;
+  /* THE legibility fix. `h1` takes its colour from `--heading`, and
+     `h1 .accent`'s gradient ends on `--ice` — neither was pinned in Gate 3,
+     so in the LIGHT theme line 1 rendered #0c3845 (deep teal, 1.27:1) and
+     line 2 faded into #19586a (1.25:1) over a night scene. The dark theme
+     aliases --heading to --text, which is why it looked right there. */
+  --heading: #f0f6f4;
+  --ice: #7fe3ac;
   /* `filter` is on the suspect list and this heading sits over the canvas. */
   --h1-glow: none;
+}
+
+/* Sized in lvh, not vw or svh: the band IS the viewport, so bounding the copy
+   as a fraction of it keeps `copyBottom` at ~14-16% on every viewport by
+   construction — which is what keeps the headline inside the clip's dark
+   ceiling (worst-frame p99 luminance 0.0557 above y=20%, 0.3100 below it).
+   `svh` would re-wrap the heading as the iOS toolbar slides. */
+.home-band h1 {
+  font-size: clamp(20px, 3.2lvh, 44px);
+  line-height: 1.25;
+  margin-top: 0;
+}
+html[lang="en"] .home-band h1 {
+  font-size: clamp(17px, 2.6lvh, 34px);
 }
 
 .band-copy {
@@ -3167,8 +3200,10 @@ body[data-hero-band] .hud-brand-name {
 }
 
 @media (max-width: 767px) {
+  /* A thumb flick is about one viewport; 1.6x there reads as a stalled page. */
+  .home-band-track { height: calc(100lvh + 110lvh); }
   .home-band {
-    padding: calc(84px + env(safe-area-inset-top)) 16px 0;
+    padding: calc(40px + env(safe-area-inset-top)) 16px 0;
   }
   .band-copy { gap: 10px; }
   .home-intro { padding: 32px 16px 40px; }
@@ -3180,7 +3215,6 @@ body[data-hero-band] .hud-brand-name {
    plate carries the logo alone. */
 @media (max-height: 520px) and (orientation: landscape) {
   .home-band {
-    min-height: 100lvh;
     padding-top: 0;
   }
   .home-band .band-copy { display: none; }
@@ -3189,4 +3223,7 @@ body[data-hero-band] .hud-brand-name {
 
 @media (prefers-reduced-motion: reduce) {
   .hero-plate { will-change: auto; }
+  /* No runway: the track collapses to the band, so `p` pins at 1 and the
+     emblem is static and assembled with nothing to scrub. */
+  .home-band-track { height: 100lvh; }
 }

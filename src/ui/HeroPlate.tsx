@@ -7,9 +7,9 @@ import {
   heroBand,
   heroWantsVideo,
   loopPhase,
-  setPlateOpacitySink,
+  setPlateSink,
 } from "../heroAnchor";
-import type { PlateMode } from "../heroAnchor";
+import type { PlateMode, PlatePose } from "../heroAnchor";
 import { setPlateState } from "../perf/timeline";
 import { useIsCoarse } from "../responsive";
 
@@ -66,22 +66,30 @@ export function HeroPlate(): JSX.Element {
     console.error(`hero plate: falling back to the CSS plate (${why})`);
   };
 
-  /* ── The fade, and its ORDERING ───────────────────────────────────────
-     HomePage owns the scroll and publishes the plate's opacity; this is the
-     only thing that touches the DOM for it, so the sequence is in one place.
+  /* ── The release, and its ORDERING ─────────────────────────────────
+     The runway publishes a pose; this is the only thing that touches the DOM
+     for it, so the sequence lives in one place.
 
-     Collapsing the box while it is still visible is the one way this
-     flickers, so: fade to 0 FIRST and only then hide and pause; on the way
-     back, show BEFORE the opacity leaves 0. */
+     The plate SLIDES off the top rather than cross-fading — a cross-fade is
+     what made the Gate 3 exit feel abrupt. The transform comes from the same
+     rAF read as the emblem's anchor, so the two move together and the emblem
+     stays on the platform throughout. `opacity` is still honoured so the
+     reduced-motion and fallback paths work unchanged.
+
+     Collapsing the box while it is still on screen is the one way this
+     flickers, so: reach the gone state FIRST and only then hide and pause;
+     on the way back, show BEFORE the pose leaves the gone state. */
   useEffect(() => {
     let hidden = false;
     let raf = 0;
-    const sink = (value: number): void => {
+    const sink = (pose: PlatePose): void => {
       const el = rootRef.current;
       if (el === null) return;
-      if (value <= 0) {
+      const gone = pose.opacity <= 0 || pose.translateY <= -el.offsetHeight + 0.5;
+      if (gone) {
+        el.style.opacity = String(pose.opacity);
+        el.style.transform = `translate3d(0, ${String(pose.translateY)}px, 0)`;
         if (hidden) return;
-        el.style.opacity = "0";
         cancelAnimationFrame(raf);
         raf = requestAnimationFrame(() => {
           hidden = true;
@@ -94,16 +102,29 @@ export function HeroPlate(): JSX.Element {
         hidden = false;
         cancelAnimationFrame(raf);
         el.style.visibility = "";
-        // Read back so the browser cannot coalesce the un-hide with the
-        // opacity write into one frame that paints at full opacity.
+        // Read back so the un-hide cannot be coalesced with the pose write
+        // into one frame that paints at the wrong place.
         void el.offsetHeight;
       }
-      el.style.opacity = String(value);
+      el.style.opacity = String(pose.opacity);
+      el.style.transform = `translate3d(0, ${String(pose.translateY)}px, 0)`;
     };
-    setPlateOpacitySink(sink);
-    sink(heroBand.plateOpacity);
+    setPlateSink(sink);
+    /* Catch-up write, in case a pose was published before this sink
+       existed. The band height comes from the PLATE's own box, never
+       from `window.innerHeight`: the plate is `100lvh`, and with an
+       iOS toolbar expanded `innerHeight` is ~90px smaller than that.
+       Using it here would place the plate at a different offset from
+       the one the runway's rAF computes for the emblem's anchor, and
+       the emblem would sit off the platform until the next scroll
+       event corrected it. */
+    const el0 = rootRef.current;
+    sink({
+      opacity: heroBand.plateOpacity,
+      translateY: -heroBand.release * (el0 === null ? 0 : el0.offsetHeight),
+    });
     return () => {
-      setPlateOpacitySink(null);
+      setPlateSink(null);
       cancelAnimationFrame(raf);
     };
   }, []);

@@ -3018,10 +3018,11 @@ a:focus-visible {
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
-  /* Pose is written directly by the runway's rAF (see HeroPlate's sink), so
-     no transition: a transition would fight every frame. The release SLIDES
-     the plate off the top — a cross-fade is what made the Gate 3 exit feel
-     abrupt — and the transform is promoted so the slide is composited. */
+  /* Pose is written directly by the band's rAF (see HeroPlate's sink), so
+     no transition: a transition would fight every frame. The translate is
+     exactly `-scrollY`, so this fixed plate tracks the document one-for-one
+     and reads as a normal block scrolling away; the transform is promoted
+     so that tracking is composited. */
   will-change: transform, opacity;
 }
 @supports (height: 100lvh) {
@@ -3099,23 +3100,23 @@ a:focus-visible {
 
 /* ── The band's box ───────────────────────────────────────────────────── */
 
-/* The runway. The band pins over it while `p` runs 0 → 1; the extra height
-   IS the scroll distance. Everything here is `lvh`, never `svh`/`dvh`: an iOS
-   toolbar sliding must not change the runway's length mid-scrub, or `p` would
-   stop being monotonic in scroll. */
-.home-band-track {
-  position: relative;
-  height: calc(100lvh + 160lvh);
-}
-
+/* A plain full-viewport section that scrolls away. `lvh`, never
+   `svh`/`dvh`: an iOS toolbar sliding must not resize the band, because
+   the emblem's anchor and the plate are both fractions of it. */
 .home-band {
-  position: sticky;
-  top: 0;
+  position: relative;
   height: 100lvh;
   display: grid;
   grid-template-rows: auto 1fr;
   justify-items: center;
-  padding: clamp(40px, 6lvh, 72px) 4vw 0;
+  /* Placed BELOW the measured chrome, not at a guessed constant. The nav
+     pill, brand and toggles are fixed and ~73 CSS px tall whatever the
+     viewport, while the old `clamp(40px, 6lvh, 72px)` shrank with it — so
+     the shorter the screen, the further the heading sat inside the nav
+     (8px of overlap at 1920x1080, 27px at 1366x768). HomePage publishes
+     `--hero-chrome` from the real rects; the fallback is the old value,
+     so the copy is still sane before JS runs. */
+  padding: calc(var(--hero-chrome, 40px) + clamp(14px, 2lvh, 24px)) 4vw 0;
   text-align: center;
 
   /* Scoped dark palette: the plate is dark in BOTH themes, so the copy on it
@@ -3150,6 +3151,55 @@ a:focus-visible {
 }
 html[lang="en"] .home-band h1 {
   font-size: clamp(17px, 2.6lvh, 34px);
+}
+
+/* ── The rotate surface ──────────────────────────────────────────────
+   Positioned and sized every frame from the emblem's own projected box, so
+   it covers the mark and nothing else. `main` is `pointer-events: none`,
+   so this opts back in — the same thing `.detail-grab` does on the product
+   page.
+
+   `touch-action: pan-y` is the load-bearing line, and the one real
+   departure from `.sr-gesture`/`.detail-grab` (both `none`): those live on
+   pages that do not scroll under the finger, this one does not. `pan-y`
+   hands vertical gestures to the browser as page scrolling — we receive
+   `pointercancel` and drop the velocity — while horizontal drags stay
+   with us and rotate. */
+.hero-grab {
+  position: fixed;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  pointer-events: auto;
+  touch-action: pan-y;
+  cursor: grab;
+  border-radius: 12px;
+}
+.hero-grab:active { cursor: grabbing; }
+.hero-grab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* The hint. Same words as the showroom's, but it cannot borrow its bare
+   `--dim` text: the frame under the mark measures p99 luminance 0.4959,
+   where white is 1.76:1 and `--dim` is worse. A flat plate fixes that with
+   a plain background-color — no backdrop-filter, nothing that samples the
+   video. */
+.hero-hint {
+  position: absolute;
+  inset-block-end: clamp(96px, 13lvh, 150px);
+  inset-inline: 0;
+  margin: 0 auto;
+  width: max-content;
+  max-width: 80vw;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(4, 12, 14, 0.8);
+  border: 1px solid var(--glass-edge);
+  font-size: 12.5px;
+  color: #f0f6f4;
+  pointer-events: none;
 }
 
 .band-copy {
@@ -3200,10 +3250,10 @@ body[data-hero-band] .hud-brand-name {
 }
 
 @media (max-width: 767px) {
-  /* A thumb flick is about one viewport; 1.6x there reads as a stalled page. */
-  .home-band-track { height: calc(100lvh + 110lvh); }
   .home-band {
-    padding: calc(40px + env(safe-area-inset-top)) 16px 0;
+    /* No safe-area term: `--hero-chrome` is measured from the real rects
+       of the brand and toggles, which already sit below the inset. */
+    padding: calc(var(--hero-chrome, 40px) + clamp(14px, 2lvh, 24px)) 16px 0;
   }
   .band-copy { gap: 10px; }
   .home-intro { padding: 32px 16px 40px; }
@@ -3219,11 +3269,14 @@ body[data-hero-band] .hud-brand-name {
   }
   .home-band .band-copy { display: none; }
   .hero-plate-scrim { display: none; }
+  /* 390px of band, 125 of it chrome: the hint's foot lands 4px from the
+     scroll cue's head. The gesture still works and the cursor still says
+     grab — the label is the part there is no room for. */
+  .hero-hint { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .hero-plate { will-change: auto; }
-  /* No runway: the track collapses to the band, so `p` pins at 1 and the
-     emblem is static and assembled with nothing to scrub. */
-  .home-band-track { height: 100lvh; }
+  /* The rotate surface still works; only the inertia, the idle sway and
+     the eased return home are dropped (see HeroLogo3D). */
 }

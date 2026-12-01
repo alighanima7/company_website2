@@ -4,9 +4,9 @@
  *
  * Three sets:
  *   hero/      the band itself — both themes x both locales x desktop + phone
- *   runway/    the scroll-assembled emblem at p = 0, .25, .5, .75, .85 plus
- *              three frames through the release — the thing Gate 4 added,
- *              and the only way to see the assembly as a sequence.
+ *   rotate/    the emblem at rest and at ±30° / ±60°, plus three frames
+ *              through the release — the thing Gate 4b added. The mark is
+ *              ASSEMBLED in every one of them.
  *   scroll/    band top -> band bottom edge -> Act 2 map in view -> back up,
  *              which is where a seam or a pop between the transparent-clear
  *              hero and the opaque-clear map would show.
@@ -25,7 +25,7 @@ import puppeteer from "puppeteer-core";
 const ROOT = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
 const PORT = 4326;
 const BASE = `http://localhost:${PORT}`;
-const OUT = join(ROOT, "build", "hero-gate4");
+const OUT = join(ROOT, "build", "hero-gate4b");
 
 function findChrome() {
   const env = process.env.CHROME_PATH;
@@ -76,6 +76,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const VIEWPORTS = [
   { name: "desktop", width: 1440, height: 900 },
   { name: "phone", width: 390, height: 844 },
+  { name: "landscape", width: 844, height: 390 },
 ];
 const THEMES = ["light", "dark"];
 const LOCALES = ["ar", "en"];
@@ -90,7 +91,7 @@ try {
     args: ["--headless=new", "--enable-unsafe-swiftshader", "--use-gl=angle", "--hide-scrollbars"],
   });
   await mkdir(join(OUT, "hero"), { recursive: true });
-  await mkdir(join(OUT, "runway"), { recursive: true });
+  await mkdir(join(OUT, "rotate"), { recursive: true });
   await mkdir(join(OUT, "scroll"), { recursive: true });
 
   const page = await browser.newPage();
@@ -101,7 +102,8 @@ try {
 
   async function open(vp, theme, locale) {
     await page.setViewport({ width: vp.width, height: vp.height, deviceScaleFactor: 1 });
-    await page.goto(`${BASE}/#/`, { waitUntil: "domcontentloaded" });
+    // ?perf=1 so window.__hero (and its setView) exists for the sweep.
+    await page.goto(`${BASE}/?perf=1#/`, { waitUntil: "domcontentloaded" });
     await page.evaluate(
       `localStorage.setItem('nns.theme.v2','${theme}');localStorage.setItem('nns.locale.v2','${locale}');`,
     );
@@ -125,13 +127,13 @@ try {
     }
   }
 
-  /* ── Set 2: the runway ───────────────────────────────────────
-     The clip is PAUSED at a fixed frame first. The emblem is scaled by the
-     platform's radius, which the camera dolly sweeps over a 21% range, so
-     an unpinned sequence shows the dolly breathing on top of the assembly
-     and the frames cannot be compared with each other. */
-  console.log(`\n[2] runway  (p = 0 -> 1, assembly then release)`);
-  const STOPS = [0, 0.25, 0.5, 0.75, 0.85, 0.9, 0.95, 1];
+  /* ── Set 2: rotation and release ─────────────────────────────
+     The clip is PAUSED at a fixed frame first: the emblem is scaled by
+     the platform's radius, which the camera dolly sweeps over a 21%
+     range, so an unpinned sequence shows the dolly breathing underneath
+     the rotation and the frames cannot be compared with each other. */
+  console.log(`\n[2] rotate  (rest, ±30°, ±60°, then the release)`);
+  const YAWS = [0, 30, -30, 60, -60];
   for (const vp of VIEWPORTS) {
     for (const theme of THEMES) {
       for (const locale of LOCALES) {
@@ -148,19 +150,32 @@ try {
             " if (v) { v.pause(); v.currentTime = 2; } })()",
         );
         await wait(700);
-        for (const p of STOPS) {
-          await page.evaluate(
-            "(() => { const t = document.querySelector('.home-band-track');" +
-              " const b = document.querySelector('.home-band'); if (!t || !b) return;" +
-              ` window.scrollTo(0, Math.round((t.offsetHeight - b.offsetHeight) * ${String(p)})); })()`,
-          );
-          await wait(900);
-          const tag = String(Math.round(p * 100)).padStart(3, "0");
+        const hooked = await page.evaluate("window.__hero !== undefined");
+        for (const yaw of YAWS) {
+          if (hooked) {
+            await page.evaluate(`window.__hero.setView(${String(yaw)}, 0)`);
+            await wait(350);
+          }
+          const tag = yaw === 0 ? "rest" : `yaw${yaw > 0 ? "+" : "-"}${String(Math.abs(yaw))}`;
           await page.screenshot({
-            path: join(OUT, "runway", `${vp.name}-${theme}-${locale}-p${tag}.png`),
+            path: join(OUT, "rotate", `${vp.name}-${theme}-${locale}-${tag}.png`),
           });
         }
-        console.log(`    ${vp.name}/${theme}/${locale}: ${String(STOPS.length)} frames`);
+        if (hooked) await page.evaluate("window.__hero.setView(0, 0)");
+        // Three frames through the release, which now runs over the band.
+        for (const frac of [0.25, 0.5, 0.75]) {
+          await page.evaluate(
+            `(() => { const b = document.querySelector('.home-band'); if (!b) return;
+               window.scrollTo(0, Math.round(b.offsetHeight * ${String(frac)})); })()`,
+          );
+          await wait(900);
+          await page.screenshot({
+            path: join(OUT, "rotate", `${vp.name}-${theme}-${locale}-rel${String(Math.round(frac * 100))}.png`),
+          });
+        }
+        await page.evaluate("window.scrollTo(0, 0)");
+        await wait(400);
+        console.log(`    ${vp.name}/${theme}/${locale}: ${String(YAWS.length + 3)} frames`);
       }
     }
   }
@@ -198,7 +213,7 @@ try {
     errors.length === 0 ? "none\n" : errors.join("\n") + "\n",
   );
   console.log(`\n  console errors: ${String(errors.length)}`);
-  console.log(`  written to build/hero-gate4/`);
+  console.log(`  written to build/hero-gate4b/`);
 } finally {
   await browser?.close();
   preview.kill();

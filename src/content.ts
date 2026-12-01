@@ -305,6 +305,10 @@ export const COPY = {
   skipToContent: { ar: "تخطَّ إلى المحتوى", en: "Skip to content" },
   /** Shown if the WebGL context is lost and the browser can't restore it. */
   glLost: { ar: "توقّف العرض ثلاثي الأبعاد — اضغط لإعادة التحميل", en: "3D view paused — tap to reload" },
+  /** Home hero: the emblem is draggable, so it needs an accessible name.
+   *  The visible hint reuses showroom.rotateHint - same gesture, same
+   *  words, so the site only teaches it once. */
+  heroRotateLabel: { ar: "تدوير الشعار", en: "Rotate the emblem" },
   /** Products showroom UI microcopy (interface text, not product claims). */
   showroom: {
     rotateHint: { ar: "اسحب للتدوير", en: "Drag to rotate" },

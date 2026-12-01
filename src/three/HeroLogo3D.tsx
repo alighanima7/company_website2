@@ -4,8 +4,17 @@ import { Suspense, useEffect, useMemo, useRef } from "react";
 import type { JSX } from "react";
 import * as THREE from "three";
 
-import { ANCHOR_RX, bandToCamera, heroBand, platformAt } from "../heroAnchor";
-import { phase } from "../motion";
+import {
+  ANCHOR_RX,
+  bandToCamera,
+  heroBand,
+  HERO_IDLE_RETURN_S,
+  HERO_MAX_PITCH,
+  HERO_MAX_YAW,
+  heroView,
+  platformAt,
+} from "../heroAnchor";
+import { dampK, motionState } from "../motion";
 import { suspenseFallback } from "../perf/SuspenseProbe";
 import { PERF, timedFrame } from "../perf/probe";
 import { useViewportTier } from "../responsive";
@@ -65,85 +74,29 @@ const FIT: Record<ViewportTier, { h: number; w: number }> = {
   mobile: { h: 0.54, w: 0.76 },
 };
 
-/* ── The explosion ────────────────────────────────────────────────────────
-   The four ribbons are CONCENTRIC and COPLANAR: measured on the source
-   export, their X centroids lie within 0.017 units of each other and all
-   four share the identical Z range (-0.379..0.383). Head-on, a pure Z offset
-   therefore produces only perspective scale — four rings at slightly
-   different sizes, which is what they already look like assembled.
-
-   So the explosion is four effects at once, each with a different job:
-     1. a resting YAW, which converts Z separation into visible LATERAL
-        separation (a Z offset d projects to d·sin θ);
-     2. per-part Z, carrying the depth order (crown nearest, shield furthest);
-     3. per-part SCALE, each ribbon about its own origin, which opens the
-        nesting: the outer rings gain the most absolute size and pull away
-        from the inner ones. This is the one cue that does not depend on
-        the yaw, so it still reads at any angle;
-     4. a per-part Y stagger, so each ribbon has its own skyline instead of
-        hiding inside the next one. */
-interface HeroPart {
-  /** Travel along the view axis, in multiples of the model's depth. */
-  readonly z: number;
-  /** Vertical stagger, in multiples of the model's height. */
-  readonly y: number;
-  /** Per-part scale at full explosion, about the ribbon's own origin. */
-  readonly scale: number;
-  /** Stagger window on the assemble curve, outermost closing last. */
-  readonly window: readonly [number, number];
-}
-
-const PARTS: Record<string, HeroPart> = {
-  root1: { z: 1.15, y: 0.04, scale: 1.0, window: [0.0, 0.7] }, // palm crown
-  root0: { z: 0.4, y: 0.015, scale: 1.04, window: [0.07, 0.77] }, // inner ring
-  root2: { z: -0.4, y: -0.015, scale: 1.07, window: [0.14, 0.84] }, // middle ring
-  root3: { z: -1.15, y: -0.04, scale: 1.1, window: [0.21, 0.91] }, // shield
-};
-
 /**
- * Resting yaw at full explosion, radians (0.8 = 46°).
+ * How wide the silhouette gets, relative to head-on, across the yaw sweep.
  *
- * The whole visibility of the explosion rides on this. The camera is
- * head-on, so a per-part Z offset is invisible until the group is turned:
- * a part at depth `d` only separates laterally by `d · sin(yaw)`. But the
- * turn also foreshortens the emblem's own width by `cos(yaw)`, so the
- * silhouette is widest at `tan(yaw) = spread / width` rather than at the
- * largest angle - pushing past this traded more spread for a narrower
- * emblem and measured SMALLER. 46° is that balance for the Z spread above.
+ * The mark is a layered slab (1.520 units wide by 0.762 deep on the source
+ * export), so turning it does not narrow the silhouette monotonically — it
+ * widens first. A solid box of those dimensions would peak at 112% near
+ * 27°; the mark is four open arcs rather than a box, and MEASURED it peaks
+ * at +4.3% near 30° and falls to −11% at the ±60° limit. This is the
+ * measured peak plus a little, so the rotate surface is never narrower
+ * than the emblem underneath it.
  */
-const OPEN_YAW = 0.8;
-
-/**
- * Group scale at full explosion.
- *
- * This is a COUNTERWEIGHT, not a style choice. Fanning the ribbons
- * apart grows the silhouette three ways at once - the per-part scale
- * spread, the Y stagger, and perspective on the part pushed toward the
- * lens - so at 1.0 the emblem would be 35% taller exploded than
- * assembled and the assembly would read as the thing shrinking away
- * rather than closing up. Pulled in to leave a ~10% settle: enough that
- * the parts visibly draw together, not so much that it looks like a
- * zoom. The WIDTH growth is the explosion; the height should barely
- * move.
- */
-const OPEN_SCALE: Record<ViewportTier, number> = { desktop: 0.8, tablet: 0.8, mobile: 0.78 };
-
-/** Mobile spreads less. Even damped, the exploded silhouette measures 420px
- *  on a 390px viewport, so the outermost ribbons reach the screen edges at
- *  the most-open moment — deliberate, but it is why this is not 1.0. */
-const OPEN_MAGNITUDE: Record<ViewportTier, number> = { desktop: 1, tablet: 1, mobile: 0.9 };
-
-/** three's GLTFLoader strips the dots from "root.0" — normalize the same way
- *  FmcDevice's partKey does, so the table matches. */
-function partKey(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]/g, "");
-}
+const YAW_WIDTH_PEAK = 1.06;
 
 /** Clear air between the copy's last line and the top of the mark, as a
  *  fraction of the viewport. Back down to 0.04 now that the headline lives in
  *  the top 16% of the band: the gap is no longer the binding constraint, the
  *  tier ceiling is. */
 const COPY_GAP = 0.04;
+
+/** Clear air below the page chrome, as a band fraction. Smaller than
+ *  COPY_GAP: the nav pill is a hard-edged object the mark only has to miss,
+ *  not a block of text it has to breathe under. */
+const CHROME_GAP = 0.02;
 
 /** Never shrink below this, however cramped — better to let a pathological
  *  layout clip than to render a mark too small to read. */
@@ -211,37 +164,9 @@ function HeroLogoModel(): JSX.Element {
     const center = box.getCenter(new THREE.Vector3());
     return {
       height: Math.max(size.y, 1e-4),
-      // The explode's Z travel is expressed in multiples of this.
-      depth: Math.max(size.z, 1e-4),
       aspect: Math.max(size.x, 1e-4) / Math.max(size.y, 1e-4),
       offset: [-center.x, -box.min.y, -center.z] as const,
     };
-  }, [scene]);
-
-  /* The four ribbons, with their authored homes. Resolved once per load:
-     every part returns EXACTLY to `home` at assemble = 1, whatever path the
-     scrub took, because the pose is `home + offset·(1-k)` and not an
-     accumulation. */
-  const parts = useMemo(() => {
-    const list: Array<{
-      node: THREE.Object3D;
-      spec: HeroPart;
-      home: THREE.Vector3;
-      homeScale: number;
-    }> = [];
-    // The export nests the four ribbons under a single `ROOT` node, so they
-    // are not direct children of the scene — traverse for them.
-    scene.traverse((child) => {
-      const spec = PARTS[partKey(child.name)];
-      if (spec === undefined) return;
-      list.push({
-        node: child,
-        spec,
-        home: child.position.clone(),
-        homeScale: child.scale.x,
-      });
-    });
-    return list;
   }, [scene]);
 
   /* Per-mount material clones — the mount owns these and disposes them; the
@@ -367,23 +292,18 @@ function HeroLogoModel(): JSX.Element {
           baseY: ((1 - origin.y) / 2) * height,
         };
       },
-      /** Projected centre of each ribbon — how the explosion is measured. */
-      partCentres: () => {
-        const cam = cameraRef.current;
-        if (cam === null) return null;
-        const { width, height } = sizeRef.current;
-        const out: Record<string, { x: number; y: number }> = {};
-        const v = new THREE.Vector3();
-        for (const part of parts) {
-          part.node.getWorldPosition(v).project(cam);
-          out[partKey(part.node.name)] = {
-            x: ((v.x + 1) / 2) * width,
-            y: ((1 - v.y) / 2) * height,
-          };
-        }
-        return out;
-      },
       band: () => ({ ...heroBand }),
+      view: () => ({ ...heroView }),
+      /** Test-only: park the view at an angle so the harness can measure a
+       *  rotated pose without synthesising a drag. Stamps `lastInteract`
+       *  so the idle return does not quietly unwind it mid-measurement. */
+      setView: (yawDeg: number, pitchDeg: number) => {
+        heroView.yaw = (yawDeg * Math.PI) / 180;
+        heroView.pitch = (pitchDeg * Math.PI) / 180;
+        heroView.yawV = 0;
+        heroView.pitchV = 0;
+        heroView.lastInteract = performance.now();
+      },
     };
     (window as unknown as { __hero?: unknown }).__hero = api;
     return () => {
@@ -392,7 +312,7 @@ function HeroLogoModel(): JSX.Element {
   }, []);
 
   useFrame(
-    timedFrame("frame:hero-logo", (state) => {
+    timedFrame("frame:hero-logo", (state, dt) => {
       if (PERF) {
         cameraRef.current = state.camera;
         sizeRef.current = { width: state.size.width, height: state.size.height };
@@ -414,6 +334,47 @@ function HeroLogoModel(): JSX.Element {
         return;
       }
       g.visible = true;
+
+      /* ── The view the visitor controls ─────────────────────────────
+         The showroom does this in ShowroomRig; the hero has no rig, so it
+         happens here. Same law as the products, so the two feel identical:
+         inertia integrates only after release and decays exponentially,
+         the view eases home the short way after a spell of stillness, and
+         a gentle sway resumes once it is home.
+
+         Under reduced motion there is no inertia and no sway, and the
+         return home is immediate — but dragging still rotates. */
+      const v = heroView;
+      if (!v.dragging) {
+        v.yaw += v.yawV * dt;
+        v.pitch += v.pitchV * dt;
+        const decay = Math.exp(-3.2 * dt);
+        v.yawV *= decay;
+        v.pitchV *= decay;
+      }
+      v.yaw = THREE.MathUtils.clamp(v.yaw, -HERO_MAX_YAW, HERO_MAX_YAW);
+      v.pitch = THREE.MathUtils.clamp(v.pitch, -HERO_MAX_PITCH, HERO_MAX_PITCH);
+
+      const idleFor = (performance.now() - v.lastInteract) / 1000;
+      const resting = !v.dragging && idleFor > HERO_IDLE_RETURN_S;
+      if (resting) {
+        if (motionState.reduced) {
+          v.yaw = 0;
+          v.pitch = 0;
+          v.yawV = 0;
+          v.pitchV = 0;
+        } else {
+          /* No shortest-way wrap needed here, unlike the showroom: the yaw
+             is clamped to ±60°, so home is always the direct way. */
+          const k = dampK(0.02, dt);
+          v.yaw *= 1 - k;
+          v.pitch *= 1 - k;
+        }
+      }
+      const sway =
+        resting && !motionState.reduced && !document.hidden
+          ? Math.sin(state.clock.elapsedTime * 0.3) * 0.045
+          : 0;
 
       const camera = state.camera as THREE.PerspectiveCamera;
       const aspect = state.size.width / Math.max(1, state.size.height);
@@ -441,13 +402,15 @@ function HeroLogoModel(): JSX.Element {
         .addScaledVector(FORWARD, DEPTH)
         .addScaledVector(RIGHT, right)
         .addScaledVector(UP, up);
-      /* Face the lens, plus the opening yaw. Assembled (yaw 0) the mark is
-         square to the plate; exploded it is turned 46°, which is the only
-         reason the depth separation is visible at all from this camera. */
-      const open = 1 - heroBand.assemble;
-      const magnitude = OPEN_MAGNITUDE[tier];
+      /* Face the lens, then apply the view the VISITOR has dragged to.
+         The group's origin was re-pivoted to the mark's base centre (see
+         `norm` above) precisely so the anchor could place where the mark
+         meets the platform — which means yaw and pitch here turn the mark
+         about that same point, and the base cannot wander off the disc no
+         matter how far it is rotated. */
       g.quaternion.copy(q);
-      g.rotateY(OPEN_YAW * open * magnitude);
+      g.rotateY(v.yaw + sway);
+      g.rotateX(v.pitch);
 
       /* Size: a fraction of the band, capped on width. The platform's own
          radius grows with the dolly, so the mark grows with it — otherwise it
@@ -466,34 +429,35 @@ function HeroLogoModel(): JSX.Element {
       const fit = FIT[tier];
       const dolly = platform.rx / ANCHOR_RX;
       const baseY = platform.y - FLOAT;
-      const gapFraction = Math.max(MIN_HEIGHT, baseY - (heroBand.copyBottom + COPY_GAP));
+      /* The ceiling is whichever reaches lower: the copy, or the page
+         chrome. Using the copy alone was wrong in short landscape, where
+         the heading is `display: none` (so `copyBottom` is 0) but the nav
+         pill still comes down to 32% of a 390px band — the mark was fitted
+         into the whole band and sat BEHIND the pill. */
+      const ceiling = Math.max(
+        heroBand.copyBottom + COPY_GAP,
+        heroBand.chromeBottom + CHROME_GAP,
+      );
+      const gapFraction = Math.max(MIN_HEIGHT, baseY - ceiling);
       const heightFraction = Math.min(gapFraction, fit.h * dolly);
       const worldH = Math.min(heightFraction * bandH, (fit.w * bandW) / norm.aspect);
-      /* Pull the group in while open. The fit above is therefore evaluated
-         against the EXPLODED extent, which is the larger one. Note that is
-         true of the WIDTH only (measured +43% at 1440x900): OPEN_SCALE is
-         tuned so the height is near-identical at both ends, because an
-         emblem that also shrank as it closed read as receding rather than
-         assembling. */
-      const openScale = 1 - (1 - OPEN_SCALE[tier]) * open;
-      g.scale.setScalar(Math.max(0.001, (worldH / norm.height) * openScale));
+      g.scale.setScalar(Math.max(0.001, worldH / norm.height));
 
-      /* Per-part pose. Each ribbon has its own window on the assemble curve,
-         outermost closing last, so the emblem shuts layer by layer. */
-      for (const part of parts) {
-        const k = 1 - phase(heroBand.assemble, part.spec.window[0], part.spec.window[1]);
-        const amount = k * magnitude;
-        part.node.position.set(
-          part.home.x,
-          part.home.y + part.spec.y * norm.height * amount,
-          part.home.z + part.spec.z * norm.depth * amount,
-        );
-        /* Each ribbon grows about its OWN origin, so the outer ones gain
-           the most absolute size and separate from the inner ones. This
-           is the only part of the explosion that still reads at yaw 0. */
-        const sc = 1 + (part.spec.scale - 1) * amount;
-        part.node.scale.setScalar(part.homeScale * sc);
-      }
+      /* Publish the mark's projected box, so the DOM rotate surface can
+         cover exactly the emblem and nothing else. Derived from the values
+         the fit just produced rather than from a mesh traversal, so it
+         costs nothing per frame.
+
+         The width carries YAW_WIDTH_PEAK because the silhouette is widest
+         part-way through the sweep rather than head-on — see that
+         constant for the measurement. */
+      const hitH = worldH * (state.size.height / bandH);
+      const hitW = hitH * norm.aspect * YAW_WIDTH_PEAK;
+      const baseScreenY = (platform.y - FLOAT - heroBand.release) * state.size.height;
+      heroBand.hit.w = hitW;
+      heroBand.hit.h = hitH;
+      heroBand.hit.x = platform.x * state.size.width - hitW / 2;
+      heroBand.hit.y = baseScreenY - hitH;
 
       for (const m of fadeMats.current) m.opacity = fade;
     }),

@@ -4,10 +4,11 @@
  * This is the Gate 3 anchor matrix re-pointed at the runway. Two changes
  * matter:
  *
- *   · scroll 0 is no longer the resting state. It is now p = 0, the fully
- *     EXPLODED pose, where the parts are fanned apart and the silhouette's
- *     base is a ribbon tip rather than the emblem's foot. The anchor is
- *     checked at p = 0.85 - assembled, before the release starts moving it.
+ *   · the emblem is assembled at rest, so scroll 0 IS the resting state
+ *     again. It is also checked ROTATED: the pivot is the mark's base
+ *     centre, so `baseY` cannot move under rotation by construction - the
+ *     honest question is whether the lowest VISIBLE pixel lifts off the
+ *     disc, which is reported alongside.
  *   · a fresh page per cell. The scene is one session-long canvas and a
  *     hash-only navigation does not reset it, so a reused page measures
  *     the previous cell's layout as often as its own.
@@ -32,7 +33,6 @@ const FX = 0.484;
 const FY_START = 0.7667;
 const FY_END = 0.8104;
 const FLOAT = 0.035;
-const ASSEMBLED_P = 0.85;
 
 function chrome() {
   for (const c of [
@@ -54,6 +54,8 @@ const VIEWPORTS = [
   [844, 390],
 ];
 const TIMES = [0, 2, 4];
+/** Rest plus the two ends of the sweep. */
+const YAWS = [0, 60, -60];
 const LOCALES = ["ar", "en"];
 
 const problems = [];
@@ -84,7 +86,8 @@ let maxDX = 0;
 try {
   console.log(
     `  ${"viewport".padEnd(11)} ${"loc".padEnd(4)} ${"t".padEnd(3)} ` +
-      `${"baseY".padEnd(8)} ${"expected".padEnd(9)} ${"dY".padEnd(7)} ${"dX".padEnd(7)} disjoint`,
+      `${"yaw".padEnd(6)} ${"baseY".padEnd(8)} ${"expected".padEnd(9)} ${"dY".padEnd(7)} ` +
+      `${"dX".padEnd(7)} ${"lift".padEnd(7)} disjoint`,
   );
   for (const [w, h] of VIEWPORTS) {
     for (const locale of LOCALES) {
@@ -101,13 +104,8 @@ try {
           .catch(() => undefined);
         await wait(4500);
 
-        /* Assembled, before the release. */
-        await page.evaluate(
-          "(() => { const t = document.querySelector('.home-band-track');" +
-            " const b = document.querySelector('.home-band'); if (!t || !b) return;" +
-            ` window.scrollTo(0, Math.round((t.offsetHeight - b.offsetHeight) * ${String(ASSEMBLED_P)})); })()`,
-        );
-        await wait(900);
+        await page.evaluate("window.scrollTo(0, 0)");
+        await wait(600);
 
         /* preload="none" means currentTime is ignored until data arrives. */
         await page
@@ -119,6 +117,7 @@ try {
           .catch(() => undefined);
 
         for (const t of TIMES) {
+         for (const yaw of YAWS) {
           await page.evaluate(
             `(() => { const v = document.querySelector('.hero-plate video');` +
               ` if (v) { v.pause(); v.currentTime = ${String(t)}; } })()`,
@@ -131,6 +130,11 @@ try {
             )
             .catch(() => undefined);
           await wait(650);
+          await page.evaluate(`window.__hero.setView(${String(yaw)}, 0)`);
+          await page.evaluate(
+            "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))",
+          );
+          await wait(120);
 
           const out = JSON.parse(
             await page.evaluate(
@@ -160,10 +164,12 @@ try {
           /* A faded headline cannot overlap anything visible. */
           const disjoint = !found || out.op < 0.02 || out.copyBottom <= topY;
 
+          const lift = found ? bbox.bottom - bbox.baseY : NaN;
           console.log(
             `  ${`${String(w)}x${String(h)}`.padEnd(11)} ${locale.padEnd(4)} ${String(t).padEnd(3)} ` +
+              `${`${String(yaw)}°`.padEnd(6)} ` +
               `${baseY.toFixed(1).padEnd(8)} ${expectedY.toFixed(1).padEnd(9)} ` +
-              `${dY.toFixed(2).padEnd(7)} ${dX.toFixed(2).padEnd(7)} ${String(disjoint)}`,
+              `${dY.toFixed(2).padEnd(7)} ${dX.toFixed(2).padEnd(7)} ${lift.toFixed(1).padEnd(7)} ${String(disjoint)}`,
           );
 
           if (!found) {
@@ -188,6 +194,7 @@ try {
               `${String(w)}x${String(h)}/${locale}/t${String(t)}: headline ` +
                 `(${String(Math.round(out.copyBottom))}) overlaps emblem top (${topY.toFixed(0)})`,
             );
+         }
         }
       } finally {
         await page.close();

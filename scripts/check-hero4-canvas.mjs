@@ -124,10 +124,18 @@ async function capture(browser, port) {
                if (!map) return;
                const track = document.querySelector('.home-band-track');
                const band = document.querySelector('.home-band');
-               /* Act 2's origin. Zero on the baseline, which has no track. */
+               /* Act 2's origin, which has moved twice now:
+                    c3ce025   - document top (no band wrapper at all)
+                    41a22fa   - the pinned runway's end
+                    gate 4b   - the band's own height
+                  Computing it the way the live build does keeps the two
+                  sides of the comparison on the same homeScroll instead of
+                  the same scrollY. */
                const start = track && band
                  ? Math.max(0, track.offsetTop + track.offsetHeight - band.offsetHeight)
-                 : 0;
+                 : band
+                   ? band.offsetHeight
+                   : 0;
                const end = Math.max(
                  start + 1,
                  map.offsetTop + map.offsetHeight - window.innerHeight,
@@ -150,9 +158,30 @@ async function capture(browser, port) {
             }
           })()`);
           await wait(250);
+          /* A CLIPPED VIEWPORT shot, not an element shot.
+ 
+             `elementHandle.screenshot()` calls scrollIntoViewIfNeeded
+             first, and measurably SCROLLS THE PAGE even when the element
+             is `position: fixed` and its box is already exactly the
+             viewport: measured scrollY 1512 -> 2142 on this very page.
+             Every act2 cell was therefore captured somewhere other than
+             where it was scrolled to, by a different amount in each build
+             because their targets differ. (This is a second trap in the
+             same API as the Gate 3 one - element shots are not
+             canvas-only either; they clip to the box but composite
+             everything above it.)
+ 
+             A plain viewport shot goes straight to Page.captureScreenshot
+             and moves nothing. The canvas IS the viewport and every other
+             root child is at opacity 0, so this is canvas-only by
+             construction. (A `clip` rect also avoids the scroll, but
+             pairing one with captureBeyondViewport:false makes CDP reject
+             it as "0 height".) */
           const el = await page.$(".stage canvas");
           out[`${theme}/${locale}/${label}`] =
-            el === null ? null : await el.screenshot({ type: "png", omitBackground: true });
+            el === null
+              ? null
+              : await page.screenshot({ type: "png" });
         } finally {
           await page.close();
         }

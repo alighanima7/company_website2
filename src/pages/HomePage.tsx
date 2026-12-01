@@ -1,13 +1,28 @@
-import { useEffect, useRef } from "react";
-import type { JSX } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { JSX, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 
 import { BRAND, CONTACT, COPY, DOMAINS, HOME_MAP, STATS } from "../content";
-import { attachHeroScroll, heroBand, resetHeroBand } from "../heroAnchor";
+import {
+  attachHeroScroll,
+  heroBand,
+  heroBeginDrag,
+  heroDragRotate,
+  heroEndDrag,
+  HERO_MAX_YAW,
+  HERO_ROT_PER_PX,
+  heroView,
+  resetHeroBand,
+} from "../heroAnchor";
 import { attachHomeScroll } from "../homeScroll";
 import { useLocale } from "../locale";
 import { hrefFor } from "../router";
 import { Counter } from "../ui/Counter";
 import { initReveals } from "../ui/reveal";
+
+/** Session-scoped, exactly like the showroom's: the rotate gesture is the
+ *  same gesture, so the site teaches it once per visit rather than once
+ *  per time the visitor comes back to the home page. */
+let hintDismissed = false;
 
 /**
  * Home — the Z-axis depth film. The DOM is the scroll runway: the hero
@@ -23,8 +38,9 @@ export function HomePage(): JSX.Element {
   const mapSection = useRef<HTMLElement | null>(null);
   const heroPanel = useRef<HTMLDivElement | null>(null);
   const cueRef = useRef<HTMLDivElement | null>(null);
-  const bandRef = useRef<HTMLDivElement | null>(null);
-  const trackRef = useRef<HTMLElement | null>(null);
+  const bandRef = useRef<HTMLElement | null>(null);
+  const grabRef = useRef<HTMLDivElement | null>(null);
+  const [hintGone, setHintGone] = useState(hintDismissed);
 
   useEffect(() => {
     const el = root.current;
@@ -33,14 +49,15 @@ export function HomePage(): JSX.Element {
     let detach: (() => void) | undefined;
     if (end !== null) {
       /* No DOM callback any more: the band's own elements — the headline
-         and the scroll cue — are written by the runway, which is the only
-         thing that knows `p`. Act 2's film starts where that runway ends,
-         not at the document top. */
+         and the scroll cue — are written by the band's own scroll
+         listener, which is the only thing that knows how far it has gone.
+         Act 2's film starts where the hero ends, not at the document top:
+         with a document-top origin the map had already flown a third of
+         the way in while the hero was still on screen, visible straight
+         through the transparent canvas. */
       detach = attachHomeScroll(end, () => {
-        const track = trackRef.current;
         const band = bandRef.current;
-        if (track === null || band === null) return 0;
-        return Math.max(0, track.offsetTop + track.offsetHeight - band.offsetHeight);
+        return band === null ? 0 : band.offsetHeight;
       });
     }
     /* ── The band's own signals ────────────────────────────────────────
@@ -76,35 +93,89 @@ export function HomePage(): JSX.Element {
        Arabic and Latin wrap the heading to different line counts. */
     const measureCopy = (): void => {
       const copy = heroPanel.current;
-      if (copy === null) return;
       const band = bandRef.current;
-      if (band === null) return;
-      /* Measured RELATIVE TO THE BAND, not to the document. The band is
-         `position: sticky` now, so its viewport rect stops tracking its
-         document offset the moment it pins — the old `rect.bottom +
-         scrollY` form would have grown without bound as the runway was
-         scrolled, and clamped the emblem to its floor on any mid-scroll
-         resize. The band's own height is also the right denominator: the
-         fit is a fraction of the band, and the band is `100lvh`. */
-      const rect = copy.getBoundingClientRect();
+      if (copy === null || band === null) return;
       const bandRect = band.getBoundingClientRect();
+      const bandH = Math.max(1, band.offsetHeight);
+
+      /* THE CHROME. The nav pill, the brand lockup and the toggles are
+         fixed-position and roughly constant in CSS px (~73 at the pill's
+         `top: 20px`), while the copy's old `clamp(40px, 6lvh, 72px)` top
+         shrank with the viewport — so the shorter the screen, the deeper
+         the heading sat INSIDE the nav. Measured: 8px of overlap at
+         1920x1080, 19px at 1440x900, 27px at 1366x768.
+
+         Only chrome in the band's UPPER HALF counts. On phones the nav is
+         a BOTTOM bar (measured bottom 834 of an 844 band); taking a plain
+         max over every chrome element would read 834 and push the heading
+         off the screen entirely. The safe-area inset needs no term of its
+         own — the real rects already sit below it. */
+      let chrome = 0;
+      for (const sel of [".site-nav", ".hud-brand", ".theme-toggle", ".lang-toggle"]) {
+        const el = document.querySelector(sel);
+        if (el === null) continue;
+        const r = el.getBoundingClientRect();
+        if (r.height < 1) continue;
+        if ((r.top + r.bottom) / 2 > bandRect.top + bandH / 2) continue;
+        if (r.bottom > chrome) chrome = r.bottom;
+      }
+      heroBand.chromeBottom = Math.max(0, Math.min(0.5, (chrome - bandRect.top) / bandH));
+      band.style.setProperty("--hero-chrome", `${String(Math.round(chrome - bandRect.top))}px`);
+
+      /* The copy's own bottom, relative to the BAND, measured after the
+         chrome has moved it — the emblem is fitted below this, so
+         "the headline never overlaps the mark" stays structural. */
+      const rect = copy.getBoundingClientRect();
       heroBand.copyBottom = Math.max(
         0,
-        Math.min(0.75, (rect.bottom - bandRect.top) / Math.max(1, band.offsetHeight)),
+        Math.min(0.75, (rect.bottom - bandRect.top) / bandH),
       );
     };
     measureCopy();
     void document.fonts?.ready.then(measureCopy);
 
-    /* The runway. One passive listener + one rAF inside heroAnchor drives
-       the assembly, the headline fade and the release — and crucially drives
-       the plate's transform and the emblem's anchor from the SAME scroll
-       read, so they cannot drift apart. */
-    const track = trackRef.current;
-    const detachRunway =
-      track !== null && band !== null
-        ? attachHeroScroll(track, band, heroPanel.current, cueRef.current)
-        : undefined;
+    /* One passive listener + one rAF inside heroAnchor drives the release
+       — and crucially drives the plate's transform and the emblem's anchor
+       from the SAME scroll read, so they cannot drift apart. */
+    const detachScroll =
+      band === null ? undefined : attachHeroScroll(band, cueRef.current);
+
+    /* The rotate surface tracks the emblem's projected box, which the
+       scene publishes each frame. Written here on its own rAF because it
+       is the only DOM that depends on a value produced inside the canvas;
+       guarded on change so a still emblem writes nothing. */
+    let grabFrame = 0;
+    let lastBox = "";
+    let lastDeg = NaN;
+    const placeGrab = (): void => {
+      grabFrame = requestAnimationFrame(placeGrab);
+      const el = grabRef.current;
+      if (el === null) return;
+      const h = heroBand.hit;
+      const gone = heroBand.release >= 1 || h.w < 2 || heroBand.plateOpacity <= 0;
+      if (gone) {
+        // Cheap early-out: once the hero has left, this rAF runs for the
+        // whole of Act 2 and should cost a comparison, not a string.
+        if (lastBox !== "gone") {
+          lastBox = "gone";
+          el.style.display = "none";
+        }
+        return;
+      }
+      const deg = Math.round((heroView.yaw * 180) / Math.PI);
+      if (deg !== lastDeg) {
+        lastDeg = deg;
+        el.setAttribute("aria-valuenow", String(deg));
+      }
+      const box = `${String(h.x | 0)},${String(h.y | 0)},${String(h.w | 0)},${String(h.h | 0)}`;
+      if (box === lastBox) return;
+      lastBox = box;
+      el.style.display = "";
+      el.style.transform = `translate3d(${String(h.x)}px, ${String(h.y)}px, 0)`;
+      el.style.width = `${String(h.w)}px`;
+      el.style.height = `${String(h.h)}px`;
+    };
+    grabFrame = requestAnimationFrame(placeGrab);
 
     window.addEventListener("resize", measureCopy);
 
@@ -112,12 +183,104 @@ export function HomePage(): JSX.Element {
       reveals?.();
       detach?.();
       io?.disconnect();
-      detachRunway?.();
+      detachScroll?.();
+      cancelAnimationFrame(grabFrame);
       window.removeEventListener("resize", measureCopy);
       document.body.removeAttribute("data-hero-band");
       resetHeroBand();
     };
   }, []);
+
+  /* ── The rotate gesture ──────────────────────────────────────────
+     Same law as the showroom's stage (src/showroom.ts `dragRotate`): the
+     emblem is dragged exactly like the products, so the numbers are
+     shared rather than re-invented.
+
+     The one real difference is `touch-action: pan-y` on the surface. The
+     showroom page does not scroll, so it can take every touch with
+     `touch-action: none`; the hero sits on a page that must still scroll
+     under a thumb. `pan-y` makes the BROWSER arbitrate: a vertical drag
+     is consumed as a page scroll and we are sent `pointercancel`, which
+     ends the drag WITHOUT handing on any velocity — so a flick that
+     became a scroll can never also spin the mark. */
+  const drag = useRef({ id: -1, x: 0, y: 0, v: 0, t: 0 });
+
+  const onGrabDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* pointer already lifted (or synthetic) — rotation still works; the
+         capture only guards against losing moves outside the surface */
+    }
+    if (drag.current.id !== -1) return; // one finger; no pinch, no zoom
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, v: 0, t: performance.now() };
+    heroBeginDrag();
+    hintDismissed = true;
+    setHintGone(true);
+  }, []);
+
+  const onGrabMove = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (d.id !== e.pointerId) return;
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    d.x = e.clientX;
+    d.y = e.clientY;
+    const now = performance.now();
+    const dt = Math.max(1, now - d.t);
+    d.t = now;
+    // Exponential smoothing keeps one jittery event from launching the mark.
+    d.v = d.v * 0.7 + ((dx * HERO_ROT_PER_PX) / dt) * 1000 * 0.3;
+    heroDragRotate(dx, dy);
+  }, []);
+
+  const endGrab = useCallback((e: ReactPointerEvent<HTMLDivElement>, keep: boolean) => {
+    const d = drag.current;
+    if (d.id !== e.pointerId) return;
+    d.id = -1;
+    heroEndDrag(d.v, keep);
+  }, []);
+  const onGrabUp = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      endGrab(e, true);
+    },
+    [endGrab],
+  );
+  const onGrabCancel = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      endGrab(e, false);
+    },
+    [endGrab],
+  );
+
+  /* Keyboard: the showroom's surface is `aria-hidden` and unreachable, so
+     this is an addition rather than a match. A rotation about one axis
+     with a floor and a ceiling IS a slider, so that is the role — screen
+     readers then announce the angle rather than an anonymous widget. */
+  const STEP = 5 * (Math.PI / 180);
+  const onGrabKey = useCallback(
+    (e: ReactKeyboardEvent<HTMLDivElement>) => {
+      let d = 0;
+      if (e.key === "ArrowLeft") d = -STEP;
+      else if (e.key === "ArrowRight") d = STEP;
+      else if (e.key === "Home") {
+        e.preventDefault();
+        heroView.yaw = 0;
+        heroView.pitch = 0;
+        heroView.yawV = 0;
+        heroView.lastInteract = performance.now();
+        hintDismissed = true;
+    setHintGone(true);
+        return;
+      } else return;
+      e.preventDefault();
+      heroView.yawV = 0;
+      heroDragRotate(d / HERO_ROT_PER_PX, 0);
+      hintDismissed = true;
+    setHintGone(true);
+    },
+    [STEP],
+  );
 
   return (
     <div className="page page-home" ref={root}>
@@ -131,8 +294,7 @@ export function HomePage(): JSX.Element {
           while every other zone of the clip fails without a scrim — so the
           eyebrow, the sub and the CTAs are all in the section below, on the
           themed page at the page's own contrast. */}
-      <section className="home-band-track" ref={trackRef}>
-        <div className="home-band" ref={bandRef}>
+      <section className="home-band" ref={bandRef}>
           <div className="band-copy" ref={heroPanel}>
           {/* The two lines are grid ROWS, so nothing visual separates them
               in the DOM: without the explicit space the heading's text
@@ -148,13 +310,38 @@ export function HomePage(): JSX.Element {
           </h1>
           </div>
 
+          {/* The rotate surface. Sized and positioned every frame from the
+              emblem's own projected box (heroBand.hit), so it covers the
+              mark and nothing else — it can never sit over the nav, the
+              heading or the CTAs. It could not reach the nav even if it
+              were bigger: `.site-nav` is z-index 36 and `.hud` 30, both
+              above `main`'s 10. */}
+          <div
+            ref={grabRef}
+            className="hero-grab"
+            role="slider"
+            tabIndex={0}
+            aria-label={COPY.heroRotateLabel[l]}
+            aria-valuemin={-Math.round((HERO_MAX_YAW * 180) / Math.PI)}
+            aria-valuemax={Math.round((HERO_MAX_YAW * 180) / Math.PI)}
+            onPointerDown={onGrabDown}
+            onPointerMove={onGrabMove}
+            onPointerUp={onGrabUp}
+            onPointerCancel={onGrabCancel}
+            onKeyDown={onGrabKey}
+          />
+
+          {/* Same words as the showroom's hint: one gesture, taught once.
+              It needs its own plate — the area under the mark measures
+              p99 luminance 0.4959, where even white text is 1.76:1. */}
+          {!hintGone && <p className="hero-hint">{COPY.showroom.rotateHint[l]}</p>}
+
           {/* Scroll invitation — parked at the band's foot. */}
           <div className="scroll-cue" ref={cueRef} aria-hidden="true">
             <span>{COPY.cue[l]}</span>
             <span className="mono">SCROLL</span>
             <span className="cue-line" />
           </div>
-        </div>
       </section>
 
       {/* ── The band's other half: everything that needed a scrim is here

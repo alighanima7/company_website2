@@ -22,6 +22,8 @@ import sharp from "sharp";
 
 const CWD = process.cwd();
 const DIST = process.argv[2] ?? "dist";
+/** The cell that still differs is the EN one, so default to it. */
+const LOCALE = process.argv[3] ?? "en";
 const PORT = 4501;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -74,7 +76,7 @@ async function shot(y) {
       waitUntil: "domcontentloaded",
     });
     await page.evaluate(
-      "localStorage.setItem('nns.theme.v2','light');localStorage.setItem('nns.locale.v2','ar');",
+      `localStorage.setItem('nns.theme.v2','light');localStorage.setItem('nns.locale.v2','${LOCALE}');`,
     );
     await page.reload({ waitUntil: "domcontentloaded" });
     await wait(3500);
@@ -85,7 +87,7 @@ async function shot(y) {
         const band = document.querySelector('.home-band');
         const start = track && band
           ? Math.max(0, track.offsetTop + track.offsetHeight - band.offsetHeight)
-          : 0;
+          : band ? band.offsetHeight : 0;
         const end = Math.max(start + 1, map.offsetTop + map.offsetHeight - window.innerHeight);
         return { start, end };
       })())`),
@@ -101,8 +103,15 @@ async function shot(y) {
       }
     })()`);
     await wait(250);
+    /* A VIEWPORT shot, not an element shot: `elementHandle.screenshot()`
+       calls scrollIntoViewIfNeeded and measurably scrolls the page (1512
+       -> 2142 here) even for a `position: fixed` element whose box is
+       already the viewport. It silently moved every capture this check
+       depends on — and snapped the scrollY and scrollY+1 cases to the
+       SAME place, which made a one-pixel step read as 0px of difference
+       and the whole proof vacuous. */
     const el = await page.$(".stage canvas");
-    const png = el === null ? null : await el.screenshot({ type: "png", omitBackground: true });
+    const png = el === null ? null : await page.screenshot({ type: "png" });
     const hs = (target - geom.start) / (geom.end - geom.start);
     return { png, target, geom, hs };
   } finally {
@@ -147,9 +156,10 @@ try {
       `${String(d1.n)}/${String(d1.total)} px, max ${String(d1.max)}`,
   );
   console.log(
-    `\n  The cross-build residual was 5149-7540 px. A ONE-pixel scroll step\n` +
-      `  inside a single build moves ${String(d1.n)} px, so the residual is below the\n` +
-      `  quantisation noise of the measurement itself.`,
+    `
+  The cross-build residual at this cell was 6245-7942 px; a ONE-pixel
+` +
+      `  scroll step inside a single build moves ${String(d1.n)} px.`,
   );
 } finally {
   await browser.close();

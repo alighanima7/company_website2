@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { JSX } from "react";
 
 import { BRAND, CONTACT, COPY, DOMAINS, HOME_MAP, STATS } from "../content";
+import { heroBand, resetHeroBand, writePlateOpacity } from "../heroAnchor";
 import { attachHomeScroll } from "../homeScroll";
 import { useLocale } from "../locale";
 import { phase } from "../motion";
@@ -23,6 +24,7 @@ export function HomePage(): JSX.Element {
   const mapSection = useRef<HTMLElement | null>(null);
   const heroPanel = useRef<HTMLDivElement | null>(null);
   const cueRef = useRef<HTMLDivElement | null>(null);
+  const bandRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const el = root.current;
@@ -47,17 +49,85 @@ export function HomePage(): JSX.Element {
         if (cue !== null) cue.style.opacity = String(Math.max(0, 1 - t * 7));
       });
     }
+    /* ── The band's own signals ────────────────────────────────────────
+       `visible` gates the video decoder and the logo's per-frame work;
+       `plateOpacity` drives the plate's fade AND the canvas's clear alpha,
+       so that the canvas is only ever transparent while there is something
+       behind it to show. Keyed on the BAND's height rather than on the
+       home-scroll phase: the plate must be gone exactly when the band is,
+       which is what lets Act 2 render on its original opaque background
+       with no seam. */
+    const band = bandRef.current;
+    let io: IntersectionObserver | undefined;
+    if (band !== null) {
+      io = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (entry === undefined) return;
+          heroBand.visible = entry.isIntersecting;
+          heroBand.syncVideo?.();
+          // Scopes the chrome treatment: while the band owns the viewport the
+          // nav pill and toggles drop their backdrop-filter (a flicker
+          // suspect, and a per-video-frame blur) for a solid background that
+          // also fixes their contrast over the plate.
+          document.body.toggleAttribute("data-hero-band", entry.isIntersecting);
+        },
+        { rootMargin: "10% 0px" },
+      );
+      io.observe(band);
+    }
+
+    /* Measure where the copy actually ends, so the emblem can be fitted
+       beneath it. Re-measured on resize and once the webfonts land, because
+       Arabic and Latin wrap the heading to different line counts. */
+    const measureCopy = (): void => {
+      const copy = heroPanel.current;
+      if (copy === null) return;
+      const rect = copy.getBoundingClientRect();
+      heroBand.copyBottom = Math.max(
+        0,
+        Math.min(0.75, (rect.bottom + window.scrollY) / Math.max(1, window.innerHeight)),
+      );
+    };
+    measureCopy();
+    void document.fonts?.ready.then(measureCopy);
+
+    const onPlate = (): void => {
+      const height = band === null ? window.innerHeight : band.offsetHeight;
+      // Fully faded a little before the band leaves, so the clear is already
+      // opaque by the time anything of Act 2 can be on screen.
+      const travel = Math.max(1, height * 0.85);
+      writePlateOpacity(1 - Math.min(1, Math.max(0, window.scrollY / travel)));
+    };
+    onPlate();
+    window.addEventListener("scroll", onPlate, { passive: true });
+    window.addEventListener("resize", onPlate);
+    window.addEventListener("resize", measureCopy);
+
     return () => {
       reveals?.();
       detach?.();
+      io?.disconnect();
+      window.removeEventListener("scroll", onPlate);
+      window.removeEventListener("resize", onPlate);
+      window.removeEventListener("resize", measureCopy);
+      document.body.removeAttribute("data-hero-band");
+      resetHeroBand();
     };
   }, []);
 
   return (
     <div className="page page-home" ref={root}>
-      {/* ── Act 0: glass copy beside the foreground logo ───────────────── */}
-      <section className="home-hero">
-        <div className="hero-block" ref={heroPanel}>
+      {/* ── Act 0: the cinematic band ──────────────────────────────────
+          The plate itself lives in App (below the canvas); this section is
+          the band's BOX — it sizes the scroll runway and carries the copy
+          that sits on the plate. Only the eyebrow and the h1 are here: the
+          dark ceiling they sit on measures 9.1:1 against #F0F6F4 on the
+          worst frame's brightest 1%, while every other zone of the clip
+          fails without a scrim. The sub and the CTAs are the section below,
+          on the themed page. */}
+      <section className="home-band" ref={bandRef}>
+        <div className="band-copy" ref={heroPanel}>
           <p className="eyebrow reveal">
             <span className="eyebrow-dot" />
             {BRAND.licenses[0][l]}
@@ -74,22 +144,27 @@ export function HomePage(): JSX.Element {
             <span>{BRAND.taglineA[l]} </span>
             <span className="accent">{BRAND.taglineB[l]}</span>
           </h1>
-          <p className="sub reveal">{BRAND.sub[l]}</p>
-          <div className="cta-row reveal">
-            <a className="btn primary" href={hrefFor("products")}>
-              {l === "ar" ? "استكشف المنتجات" : "Explore products"}
-            </a>
-            <a className="btn" href={hrefFor("requests")}>
-              {l === "ar" ? "اطلب عرض سعر" : "Request a quote"}
-            </a>
-          </div>
         </div>
 
-        {/* Scroll invitation — parked at the first viewport's foot. */}
+        {/* Scroll invitation — parked at the band's foot. */}
         <div className="scroll-cue" ref={cueRef} aria-hidden="true">
           <span>{COPY.cue[l]}</span>
           <span className="mono">SCROLL</span>
           <span className="cue-line" />
+        </div>
+      </section>
+
+      {/* ── The band's other half: everything that needed a scrim is here
+             instead, on the themed background at the page's own contrast. */}
+      <section className="home-intro">
+        <p className="sub reveal">{BRAND.sub[l]}</p>
+        <div className="cta-row reveal">
+          <a className="btn primary" href={hrefFor("products")}>
+            {l === "ar" ? "استكشف المنتجات" : "Explore products"}
+          </a>
+          <a className="btn" href={hrefFor("requests")}>
+            {l === "ar" ? "اطلب عرض سعر" : "Request a quote"}
+          </a>
         </div>
       </section>
 

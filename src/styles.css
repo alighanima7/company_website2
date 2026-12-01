@@ -2999,3 +2999,194 @@ a:focus-visible {
   .btn,
   .nav-link { transition: none; }
 }
+
+/* ── Home hero: the cinematic band ─────────────────────────────────────────
+   A dark plate in BOTH themes. The clip is a night control room, so grading
+   it for daylight would wash it out and shipping it only in dark mode would
+   hide the headline asset from the first-visit default. Instead the band is
+   a fixed dark plate and the page below follows the theme, with a clean cut
+   between them — a title card, not a gradient that would read as two
+   different things per theme.
+
+   NOTHING here uses backdrop-filter, filter: blur or mix-blend-mode. They are
+   the named suspects in the canvas flicker investigation, and this layer sits
+   directly under the canvas. */
+
+.hero-plate {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  /* Opacity is written directly by the scroll (see HeroPlate's sink), so no
+     transition: a transition would fight every scroll event. */
+  will-change: opacity;
+}
+@supports (height: 100lvh) {
+  /* Match .stage exactly, so an iOS toolbar slide never resizes either. */
+  .hero-plate { bottom: auto; height: 100lvh; }
+}
+
+/* The CSS plate: always painted, so a 404 at any layer above it reveals a
+   finished composition rather than a hole — and the whole hero with
+   HERO_MEDIA off. The platform is stood in by radial gradients at the
+   MEASURED anchor (48.4% / 78.8%, rx ~20% of band width, ry = 0.32 rx from
+   the rim ellipse's own squash), plus the beam cone rising off it. */
+.hero-plate-css {
+  position: absolute;
+  inset: 0;
+  background-color: #0b1619;
+  background-image:
+    /* beam cone, rising from the disc */
+    radial-gradient(
+      44% 52% at 48.4% 44%,
+      rgba(63, 217, 127, 0.1),
+      rgba(63, 217, 127, 0) 70%
+    ),
+    /* hot core */
+    radial-gradient(
+      7% 2.3% at 48.4% 78.8%,
+      rgba(217, 255, 238, 0.55),
+      rgba(127, 227, 172, 0) 100%
+    ),
+    /* the disc */
+    radial-gradient(
+      20% 6.4% at 48.4% 78.8%,
+      rgba(63, 217, 127, 0.42),
+      rgba(25, 137, 72, 0.16) 62%,
+      rgba(25, 88, 106, 0) 100%
+    ),
+    /* floor spill */
+    radial-gradient(
+      58% 26% at 48.4% 84%,
+      rgba(25, 88, 106, 0.5),
+      rgba(11, 22, 25, 0) 100%
+    ),
+    /* room falloff */
+    radial-gradient(
+      ellipse farthest-corner at 50% 42%,
+      #15323a 0%,
+      #0d1d22 55%,
+      #070f11 100%
+    );
+}
+
+.hero-plate-poster,
+.hero-plate-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* object-position is set inline from the measured anchor: pinning it to the
+     platform is what makes the anchor aspect-free, so phone portrait (where
+     cover shows ~26% of the clip's width) needs no special case. */
+}
+
+/* Headline scrim. A plain gradient — no filter. Measured: the upper band's
+   brightest 1% is 2.21:1 bare and 4.71:1 under 60%, so this clears AA on the
+   worst frame even where cover has cropped the dark ceiling away. There is
+   deliberately NO bottom scrim: the phone tab bar's legibility is fixed by
+   that pill's own background, not by an overlay on the plate. */
+.hero-plate-scrim {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 34%;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.62), rgba(0, 0, 0, 0));
+}
+
+/* ── The band's box ───────────────────────────────────────────────────── */
+
+.home-band {
+  position: relative;
+  min-height: 100lvh;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  justify-items: center;
+  padding: clamp(96px, 13svh, 150px) 4vw 0;
+  text-align: center;
+
+  /* Scoped dark palette: the plate is dark in BOTH themes, so the copy on it
+     is pinned to the dark values rather than inheriting the page's. Scoped,
+     not global — everything outside the band is untouched. */
+  --ink: #f0f6f4;
+  --text: #f0f6f4;
+  --dim: rgba(240, 246, 244, 0.72);
+  --faint: rgba(240, 246, 244, 0.72);
+  --signal: #3fd97f;
+  --emerald-bright: #3fd97f;
+  /* `filter` is on the suspect list and this heading sits over the canvas. */
+  --h1-glow: none;
+}
+
+.band-copy {
+  max-width: min(74ch, 92vw);
+  display: grid;
+  gap: 14px;
+  justify-items: center;
+}
+.band-copy h1 {
+  text-wrap: balance;
+}
+
+/* The cut to the themed page. Crisp on purpose: a fade through the mid-greys
+   belongs to neither side, and in dark theme (#0b1619) it is invisible
+   anyway — so the same treatment would read as two different things. */
+.home-intro {
+  position: relative;
+  border-top: 1px solid rgba(63, 217, 127, 0.22);
+  padding: clamp(40px, 7svh, 76px) 4vw clamp(32px, 6svh, 64px);
+  display: grid;
+  justify-items: center;
+  gap: 20px;
+  text-align: center;
+}
+.home-intro .sub {
+  max-width: 62ch;
+}
+
+/* Chrome over the plate. The nav pill and the toggles carry
+   backdrop-filter: blur(18px) by default — a flicker suspect, and over a
+   MOVING plate the blur has to re-sample every video frame. While the band
+   owns the viewport they switch to their own solid background instead, which
+   fixes the contrast at the same time: measured worst-frame p99 was 2.49:1
+   (brand) and 2.04:1 (toggles) bare, 8.19:1 and 7.15:1 at 0.85 alpha. */
+body[data-hero-band] .site-nav,
+body[data-hero-band] .theme-toggle,
+body[data-hero-band] .lang-toggle {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: rgba(10, 20, 23, 0.85);
+  border-color: rgba(240, 246, 244, 0.22);
+}
+body[data-hero-band] .nav-link,
+body[data-hero-band] .theme-toggle,
+body[data-hero-band] .lang-toggle,
+body[data-hero-band] .hud-brand-name {
+  color: #f0f6f4;
+}
+
+@media (max-width: 767px) {
+  .home-band {
+    padding: calc(84px + env(safe-area-inset-top)) 16px 0;
+  }
+  .band-copy { gap: 10px; }
+  .home-intro { padding: 32px 16px 40px; }
+}
+
+/* Short landscape: an 844x390 band leaves ~130px above the emblem, which
+   cannot hold a two-line h1. Below the same 520px height the camera rig
+   already treats as "short", the copy drops out of the band entirely and the
+   plate carries the logo alone. */
+@media (max-height: 520px) and (orientation: landscape) {
+  .home-band {
+    min-height: 100lvh;
+    padding-top: 0;
+  }
+  .home-band .band-copy { display: none; }
+  .hero-plate-scrim { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-plate { will-change: auto; }
+}

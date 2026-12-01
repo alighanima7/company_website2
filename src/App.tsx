@@ -10,6 +10,7 @@ import { RequestsPage } from "./pages/RequestsPage";
 import { SupportPage } from "./pages/SupportPage";
 import { POSTER } from "./poster/flag";
 import { routeHas3D, useRoute } from "./router";
+import { HeroPlate } from "./ui/HeroPlate";
 import { SceneBoundary } from "./three/SceneBoundary";
 import { LangToggle } from "./ui/LangToggle";
 import { PageFooter } from "./ui/PageFooter";
@@ -96,6 +97,14 @@ export function App(): JSX.Element {
           transparent on purpose and anything behind it would bake into
           the poster's alpha. */}
       {!POSTER.on && <div className="stage stage-flat" aria-hidden="true" />}
+
+      {/* The Home hero's plate — CSS gradients, then poster, then video.
+          Mounted HERE rather than in HomePage because `main` is
+          `position: relative; z-index: 10` and therefore a stacking context:
+          a fixed z-0 layer declared inside it could never sit under the
+          canvas. Between .stage-flat and .stage, so the canvas (transparent
+          while the plate is up) composites over it. */}
+      {route === "home" && !POSTER.on && <HeroPlate />}
 
       {/* ?nocanvas=1 drops the whole 3D layer - the harness baseline. */}
       {showStage && (

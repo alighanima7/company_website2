@@ -1,5 +1,5 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
@@ -10,6 +10,7 @@ import { getLocale, useLocale } from "../locale";
 import { dampK, lerp, motionState, phase } from "../motion";
 import { bumpDiag, FLAGS, PERF, timedFrame } from "../perf/probe";
 import { suspenseFallback } from "../perf/SuspenseProbe";
+import { heroBand } from "../heroAnchor";
 import { logEvent, wrapRendererCalls } from "../perf/timeline";
 import { POSTER } from "../poster/flag";
 import { useProduct } from "../productState";
@@ -30,7 +31,7 @@ import { CityScape3D } from "./CityScape3D";
 import { Collar3D } from "./Collar3D";
 import { FmcDevice } from "./FmcDevice";
 import { KsaMap3D } from "./KsaMap3D";
-import { evictLogo, Logo3D } from "./Logo3D";
+import { evictHeroLogo, HeroLogo3D } from "./HeroLogo3D";
 import { ShowroomRig } from "./ShowroomRig";
 import { SimpleDevice } from "./SimpleDevice";
 import { Tracker } from "./Tracker";
@@ -256,6 +257,67 @@ function StudioEnvironment(): null {
   return null;
 }
 
+/**
+ * Clear-alpha authority for the Home hero.
+ *
+ * The hero composites the 3D emblem over a video plate, which means the
+ * canvas has to be TRANSPARENT there — but only there, and only while the
+ * plate is actually behind it. Everywhere else the clear stays the theme's
+ * opaque colour, byte for byte as before.
+ *
+ * No context change is involved. three hardcodes `alpha: true` in its context
+ * attributes (three.module.js:15185); the renderer's `alpha` parameter only
+ * seeds the DEFAULT clear alpha (`clearAlpha = alpha === true ? 0 : 1`, 1307)
+ * and `setClearColor` overwrites it freely at runtime. `scene.background` is
+ * never set in this app, so `WebGLBackground.render` takes the
+ * `setClear(clearColor, clearAlpha)` branch and the per-route alpha is
+ * exactly what gets cleared with.
+ *
+ * SCROLL CONTINUITY. The flip back to opaque is keyed on the PLATE's own
+ * fade, not on the band's IntersectionObserver, so it happens while the plate
+ * is already invisible. At that moment the canvas is transparent over
+ * `.stage-flat`, which is painted in the same `p.canvas` colour with the
+ * CSS vignette that was measured against the post stack's — so turning the
+ * clear opaque changes nothing on screen, and Act 2 renders on exactly the
+ * background it always did. The alpha is written only when it CHANGES, and
+ * an effect covers the parked routes where no frame runs.
+ */
+function HeroClear(): null {
+  const gl = useThree((s) => s.gl);
+  const mode = useTheme();
+  const route = useRoute();
+  const applied = useRef(-1);
+
+  const apply = useCallback(
+    (alpha: number) => {
+      if (alpha === applied.current) return;
+      applied.current = alpha;
+      gl.setClearColor(SCENE[mode].canvas, alpha);
+      logEvent("gl", "clearAlpha", `${String(alpha)} route=${route} theme=${mode}`);
+    },
+    [gl, mode, route],
+  );
+
+  const wanted = useCallback(
+    (): number =>
+      POSTER.on ? 0 : route === "home" && heroBand.plateOpacity > 0 ? 0 : 1,
+    [route],
+  );
+
+  // Route or theme change: apply at once. A parked route runs no frames, so
+  // the frame callback below cannot be the only writer.
+  useEffect(() => {
+    applied.current = -1;
+    apply(wanted());
+  }, [apply, wanted]);
+
+  useFrame(() => {
+    apply(wanted());
+  });
+
+  return null;
+}
+
 /** Surfaces WebGL context loss to the DOM and drives recovery.
  *
  *  `preventDefault` on the lost event is what allows the browser to
@@ -363,7 +425,7 @@ function RouteScene(): JSX.Element | null {
   if (route === "home") {
     return (
       <>
-        <Logo3D />
+        <HeroLogo3D />
         <KsaMap3D />
       </>
     );
@@ -444,7 +506,7 @@ export function Stage(): JSX.Element {
      every navigation away from the 3D routes. */
   useEffect(() => {
     if (routeHas3D(route)) return;
-    evictLogo();
+    evictHeroLogo();
   }, [route]);
 
   /* Canvas element lifecycle. The ONE context is meant to outlive every
@@ -555,6 +617,7 @@ export function Stage(): JSX.Element {
           }}
         >
           <StudioEnvironment />
+          <HeroClear />
           <CameraRig />
           <ParkedFrames parked={parked} />
           <DevGlInfo />

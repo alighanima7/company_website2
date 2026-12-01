@@ -797,6 +797,7 @@ function buildLog(): string {
     `  meshes visible=${String(diag.meshes)} mounted=${String(diag.meshesMounted)} hiddenBy=${diag.hiddenBy === "" ? "-" : diag.hiddenBy}`,
     `  visibleMeshDrops=${String(diag.visibleMeshDrops)} envRegens=${String(diag.envRegens)}`,
     `  scrollbarFlips=${String(scrollbarFlips)}  (canvas CSS width changes = drawing-buffer reallocations)`,
+    `  gpu geometries=${String(diag.glGeometries)} textures=${String(diag.glTextures)}  (renderer.info.memory)`,
     ``,
   ];
   if (lastDropout !== null) head.push(`-- most recent dropout, with the 10 events before it --`, lastDropout, ``);
@@ -1074,6 +1075,7 @@ function render(): void {
     `  meshes vis/mounted ${String(diag.meshes)}/${String(diag.meshesMounted)}` +
       `${diag.hiddenBy === "" ? "" : ` hiddenBy=${diag.hiddenBy}`}`,
     `  visibleMeshDrops ${String(diag.visibleMeshDrops)}  widthFlips ${String(scrollbarFlips)}`,
+    `  gpu geo/tex ${String(diag.glGeometries)}/${String(diag.glTextures)}`,
     `  resize buf/css ${String(diag.bufferResizes)}/${String(diag.cssResizes)}  ${diag.lastBuffer}`,
     `  glb load/clear ${String(diag.glbLoads)}/${String(diag.glbClears)}` +
       `${diag.lastClear === "" ? "" : ` (${diag.lastClear})`}`,
@@ -1282,6 +1284,11 @@ export function mount(): void {
       meshesMounted: diag.meshesMounted,
       hiddenBy: diag.hiddenBy,
       glbClears: diag.glbClears,
+      canvasSwaps: diag.canvasSwaps,
+      ctxLost: diag.ctxLost,
+      ctxRestored: diag.ctxRestored,
+      glGeometries: diag.glGeometries,
+      glTextures: diag.glTextures,
       glbLoads: diag.glbLoads,
       build: __GIT_COMMIT__,
     }),

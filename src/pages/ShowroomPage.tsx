@@ -452,18 +452,15 @@ export function ShowroomPage(): JSX.Element {
       // evict races the displayed model — is confirmed or refuted by
       // comparing `selected` here against the `displayed=` field the glb
       // ledger stamps on every clear.
-      logEvent(
-        "warm",
-        "decide",
-        `run=${String(run)} index=${String(index)} selected=${selected} keep=[${[...keep].join(",")}]`,
+      // The page decides WHAT to keep; glbCache executes the diff and logs it
+      // (its strings stay out of the main bundle that Support/Requests load).
+      cache.applyWarmPolicy(
+        run,
+        index,
+        selected,
+        [...keep],
+        VISIBLE_PRODUCTS.map((p) => p.id),
       );
-      for (const p of VISIBLE_PRODUCTS) {
-        if (keep.has(p.id)) {
-          if (p.id !== selected) cache.preloadProduct(p.id);
-        } else {
-          cache.clearProduct(p.id);
-        }
-      }
     };
     if (typeof w.requestIdleCallback === "function") {
       const id = w.requestIdleCallback(

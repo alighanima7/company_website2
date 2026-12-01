@@ -8,7 +8,7 @@ import { FMC130_CALLOUTS, FMC920_CALLOUTS, FMC920NEW_CALLOUTS, GALILEOSKY_CALLOU
 import type { PartCallout } from "../content";
 import { getLocale, useLocale } from "../locale";
 import { dampK, lerp, motionState, phase } from "../motion";
-import { bumpDiag, FLAGS, noteDiag, PERF, timedFrame } from "../perf/probe";
+import { bumpDiag, FLAGS, PERF, timedFrame } from "../perf/probe";
 import { dampProductScroll, productScroll } from "../productScroll";
 import {
   clearShowroomLabels,
@@ -20,6 +20,15 @@ import {
 import type { ShowroomLabel } from "../showroom";
 import { suspenseFallback } from "../perf/SuspenseProbe";
 import { logEvent, logGlb } from "../perf/timeline";
+import {
+  acquireGlb,
+  evictGlb,
+  isMounted,
+  notePreload,
+  registerGlb,
+  releaseGlb,
+  warmPaths,
+} from "./glbRegistry";
 import { useIsMobile, useViewportTier } from "../responsive";
 import { SCENE, useTheme } from "../theme";
 
@@ -212,22 +221,30 @@ const CONFIGS: Record<FmcId, FmcConfig> = {
   },
 };
 
-/** Warm ONE GLB — the browse sequence calls this as a device's segment
- *  approaches, so the 3.0MB/1.7MB fetches are spread across the scroll
- *  instead of landing together on page entry. Draco OFF (CDN decoder),
- *  meshopt ON (bundled). */
+/** Warm ONE GLB — the showroom calls this for the selection's neighbours, so
+ *  the multi-megabyte fetches are spread across browsing instead of landing
+ *  together on entry. Draco OFF (CDN decoder), meshopt ON (bundled).
+ *
+ *  Skips a path that already holds a cache entry: the old policy cleared
+ *  everything outside the keep set and then re-preloaded, so a product could
+ *  be evicted and re-fetched milliseconds later. */
 export function preloadFmc(id: FmcId): void {
+  const url = CONFIGS[id].url;
+  if (isMounted(url) || warmPaths().includes(url)) {
+    logGlb("preload", url, id, "preloadFmc:skipped-already-warm");
+    return;
+  }
   bumpDiag("glbLoads");
-  logGlb("preload", CONFIGS[id].url, id, "preloadFmc");
-  useGLTF.preload(CONFIGS[id].url, false, true);
+  logGlb("preload", url, id, "preloadFmc");
+  useGLTF.preload(url, false, true);
+  notePreload(url, id);
 }
 
-/** Evict one GLB's loader-cache entry (showroom's far-neighbor cleanup). */
-export function clearFmc(id: FmcId): void {
-  bumpDiag("glbClears");
-  noteDiag("lastClear", id);
-  logGlb("clear", CONFIGS[id].url, id, "clearFmc");
-  useGLTF.clear(CONFIGS[id].url);
+/** Evict one GLB — disposes the cache entry's GPU resources and drops the
+ *  loader entry, refusing if the path is mounted, displayed or kept. The
+ *  registry owns the decision; this is only the id → path hop. */
+export function evictFmc(id: FmcId, keep: ReadonlySet<string>): boolean {
+  return evictGlb(CONFIGS[id].url, keep, "warm-policy");
 }
 
 /** Node-name key: three's GLTFLoader sanitizes "root.0.refined" into
@@ -371,17 +388,27 @@ function FmcModel({
 
   const gltf = useGLTF(cfg.url, false, true);
 
+  /* PER-MOUNT CLONE. `useGLTF` hands back the SAME scene object to every
+     mount, and an Object3D has exactly one parent — so two overlapping
+     mounts of one path (a showroom -> detail transition under Suspense)
+     would reparent it and blank one of them. Until now that was impossible
+     only because the teardown cleared the cache and forced a fresh parse
+     every time; removing that clear removes the accidental protection.
+
+     `Object3D.clone()` SHARES geometry and material references, so this
+     costs a node-tree walk (six nodes at most) and zero extra GPU memory.
+     The per-theme material cloning below then clones from the shared
+     originals onto this tree's meshes, leaving the cache's own materials
+     untouched. None of these GLBs are skinned or animated, so a plain
+     clone() is sufficient — no SkeletonUtils. */
+  const scene = useMemo(() => gltf.scene.clone(), [gltf.scene]);
+
   /* ── ?perf=1 forensics (no behaviour change) ───────────────────────────
      Three facts the flicker investigation needs and could not get: whether
      this component instance actually unmounted, which of the teardown
      effect's deps moved, and which prop/identity change triggered a given
      re-render. All three are refs + log lines; nothing here affects what is
      rendered. */
-  const teardownDeps = useRef<{
-    scene: THREE.Object3D;
-    materials: Record<string, THREE.Material>;
-    url: string;
-  } | null>(null);
   const propSig = useRef("");
 
   useEffect(() => {
@@ -417,9 +444,9 @@ function FmcModel({
     // box ~6% and pulled its center sideways, which rendered the resting
     // unit small and off-center. Products without assembledKey keep the
     // whole-scene box, byte-identically.
-    let target: THREE.Object3D = gltf.scene;
+    let target: THREE.Object3D = scene;
     if (cfg.assembledKey !== undefined) {
-      gltf.scene.traverse((obj) => {
+      scene.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh === true && partKey(obj.name) === cfg.assembledKey) {
           target = obj;
         }
@@ -435,7 +462,7 @@ function FmcModel({
       center,
       offset: [-center.x, -center.y, -center.z] as const,
     };
-  }, [gltf.scene, cfg]);
+  }, [scene, cfg]);
 
   /* Part table: each mesh node's assembled home, its explode travel along
      EXPLODE_AXIS (proportional to where it sits relative to the model
@@ -449,7 +476,7 @@ function FmcModel({
     const depth = half * 2;
     const meshes: THREE.Object3D[] = [];
     let assembledNode: THREE.Object3D | null = null;
-    gltf.scene.traverse((obj) => {
+    scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh !== true) return;
       // Dual-state: the assembled proxy never travels — it is the thing
       // the parts cross-fade against, so it stays out of the part table.
@@ -517,7 +544,7 @@ function FmcModel({
       };
     });
     return { list, assembled: assembledNode, axis };
-  }, [gltf.scene, cfg, norm]);
+  }, [scene, cfg, norm]);
 
   // Showroom label registry (controlled mode only): DATA-DRIVEN anchors —
   // each narrated part's own geometry bbox center in PART-LOCAL space, so
@@ -554,14 +581,14 @@ function FmcModel({
   // Every mesh casts onto the daylight shadow catcher AND self-receives
   // the key light — normalBias at the light kills acne.
   useEffect(() => {
-    gltf.scene.traverse((obj) => {
+    scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh === true) {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
       }
     });
-  }, [gltf.scene]);
+  }, [scene]);
 
   /* Material harmony: keep the authored PBR set and re-grade it per theme
      via cloned materials — same contract as the Tracker (daylight runs the
@@ -569,12 +596,12 @@ function FmcModel({
      Clones per theme; the loader's originals stay pristine clone sources. */
   const originals = useMemo(() => {
     const map = new Map<THREE.Mesh, THREE.Material>();
-    gltf.scene.traverse((obj) => {
+    scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh === true && !Array.isArray(mesh.material)) map.set(mesh, mesh.material);
     });
     return map;
-  }, [gltf.scene]);
+  }, [scene]);
 
   const themed = useMemo(() => {
     const P = SCENE[mode];
@@ -620,48 +647,28 @@ function FmcModel({
     return { assembled: [...assembledMats], parts: [...partMats] };
   }, [assembled, originals, themed]);
 
-  // ── Unmount teardown: everything the GLB brought in goes back out ─────
-  // Geometries + source materials + their textures, then the loader cache
-  // entry, so the next mount (product switch back, or a route return)
-  // reloads from a clean slate — with every part back at its authored home.
+  /* ── Cache registration, NOT teardown ────────────────────────────────
+     The GLB's geometries, source materials and textures belong to the CACHE
+     ENTRY (see src/three/glbRegistry.ts), so this mount disposes none of
+     them and never calls useGLTF.clear. It registers the disposal handle and
+     holds a reference while mounted; the warm/evict policy is the only thing
+     that frees them, and it refuses to touch a path that is mounted,
+     displayed or in the keep set.
+
+     This effect used to end with a traverse-dispose plus useGLTF.clear, and
+     because its deps include `scene`/`gltf.materials` it ran on every
+     RELOAD too — clearing the entry the component was about to read again
+     and re-arming a re-suspend loop on the detail runway.
+
+     acquire/release are paired in ONE effect so React's development
+     double-invoke (acquire -> release -> acquire) settles back to exactly
+     one reference. */
   useEffect(() => {
-    const scene = gltf.scene;
-    const materials = gltf.materials;
     const url = cfg.url;
-    /* FORENSICS (?perf=1 only, no behaviour change): this cleanup runs on ANY
-       dep change, not only on unmount, and it clears the loader cache. Which
-       dep moved decides whether that clear was a correct unmount eviction or
-       an invalidation of the entry this component is about to read again, so
-       the timeline records the comparison rather than leaving it to be
-       inferred. A `teardown:armed` line following a `teardown:clear` means the
-       component did NOT unmount — it re-ran. */
-    const prev = teardownDeps.current;
-    if (prev !== null) {
-      const changed = [
-        prev.scene === scene ? null : "scene",
-        prev.materials === materials ? null : "materials",
-        prev.url === url ? null : `url(${prev.url} -> ${url})`,
-      ].filter((c) => c !== null);
-      logEvent("glb", "teardown:armed", `id=${id} changed=[${changed.join(", ")}]`);
-    }
-    teardownDeps.current = { scene, materials, url };
+    registerGlb(url, id, gltf.scene, gltf.materials);
+    acquireGlb(url);
     return () => {
-      scene.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (mesh.isMesh === true) mesh.geometry.dispose();
-      });
-      Object.values(materials).forEach((material) => {
-        const std = material as THREE.MeshStandardMaterial;
-        std.map?.dispose();
-        std.normalMap?.dispose();
-        std.metalnessMap?.dispose();
-        std.roughnessMap?.dispose();
-        std.aoMap?.dispose();
-        std.emissiveMap?.dispose();
-        material.dispose();
-      });
-      logGlb("clear", url, id, "FmcModel:teardown-effect");
-      useGLTF.clear(url);
+      releaseGlb(url);
     };
   }, [gltf.scene, gltf.materials, cfg.url, id]);
 
@@ -785,7 +792,7 @@ function FmcModel({
           that parks the bbox center exactly on the group origin. */}
       <group scale={norm.scale}>
         <group position={norm.offset}>
-          <primitive object={gltf.scene} />
+          <primitive object={scene} />
         </group>
       </group>
 

@@ -30,7 +30,7 @@ import { CityScape3D } from "./CityScape3D";
 import { Collar3D } from "./Collar3D";
 import { FmcDevice } from "./FmcDevice";
 import { KsaMap3D } from "./KsaMap3D";
-import { Logo3D } from "./Logo3D";
+import { evictLogo, Logo3D } from "./Logo3D";
 import { ShowroomRig } from "./ShowroomRig";
 import { SimpleDevice } from "./SimpleDevice";
 import { Tracker } from "./Tracker";
@@ -428,6 +428,24 @@ export function Stage(): JSX.Element {
   useEffect(() => {
     logEvent("loop", "frameloop", `${frameloop} (route=${route}, parked=${String(parked)})`);
   }, [frameloop, route, parked]);
+
+  /* ROUTE-LEVEL eviction for the brand mark. The logo is not a product, so
+     the showroom's keep set does not cover it — and the ownership rule says a
+     component's cleanup must never clear the loader cache. Home keeps it warm
+     across home <-> products (so a round trip never refetches); it is released
+     only once the session leaves the 3D routes entirely, where Logo3D is
+     already unmounted and the registry's refcount is zero.
+
+     A STATIC import on purpose. This was briefly a dynamic `import("./Logo3D")`,
+     which Rollup warned about and refused to act on: Stage renders <Logo3D />
+     directly, so the module is statically imported above and is in this chunk
+     unconditionally — "dynamic import will not move module into another
+     chunk". The dynamic form bought no code splitting and cost a promise on
+     every navigation away from the 3D routes. */
+  useEffect(() => {
+    if (routeHas3D(route)) return;
+    evictLogo();
+  }, [route]);
 
   /* Canvas element lifecycle. The ONE context is meant to outlive every
      navigation, so an unmount here that is not a page teardown is itself the

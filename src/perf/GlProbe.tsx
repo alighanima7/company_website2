@@ -244,6 +244,9 @@ export default function GlProbe(): null {
       noteDiag("lastBuffer", buf);
     }
 
+    diag.glGeometries = info.memory.geometries;
+    diag.glTextures = info.memory.textures;
+
     reportGl(
       info.render.calls,
       info.render.triangles,

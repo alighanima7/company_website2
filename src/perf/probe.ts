@@ -182,6 +182,11 @@ export interface Diag {
   glbLoads: number;
   glbClears: number;
   lastClear: string;
+  /** renderer.info.memory — live GPU resource counts. Exposed here (not via
+   *  the DEV-only window.__glinfo) so a production ?perf=1 capture on a phone
+   *  shows whether the cache's keep set is actually bounding GPU memory. */
+  glGeometries: number;
+  glTextures: number;
   /** IBL regenerated after a context restore. */
   envRegens: number;
   /** Poster <-> live-model crossfades on the showroom. */
@@ -207,6 +212,8 @@ export const diag: Diag = {
   glbLoads: 0,
   glbClears: 0,
   lastClear: "",
+  glGeometries: 0,
+  glTextures: 0,
   envRegens: 0,
   posterToggles: 0,
 };

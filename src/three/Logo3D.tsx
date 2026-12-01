@@ -10,6 +10,12 @@ import { FLAGS, timedFrame } from "../perf/probe";
 import { useIsMobile } from "../responsive";
 import { suspenseFallback } from "../perf/SuspenseProbe";
 import { SCENE, useTheme } from "../theme";
+import {
+  acquireGlb,
+  evictGlb,
+  registerGlb,
+  releaseGlb,
+} from "./glbRegistry";
 
 /**
  * The 3D brand mark (3d_model/logo → public/models/logo.glb via
@@ -55,38 +61,43 @@ function LogoModel(): JSX.Element {
   const isMobile = useIsMobile();
 
   const gltf = useGLTF(MODEL_URL, false, true);
+  /* PER-MOUNT CLONE — `useGLTF` hands the SAME scene object to every mount and
+     an Object3D has one parent, so overlapping mounts would reparent it.
+     clone() shares geometry and material references: a node-tree walk, zero
+     extra GPU memory. See src/three/glbRegistry.ts for the ownership rule. */
+  const scene = useMemo(() => gltf.scene.clone(), [gltf.scene]);
 
   // Box3 on mount: re-pivot the emblem's center to the group origin and
   // normalize scale (the raw export stands on y=0 in its own units).
   const norm = useMemo(() => {
-    const box = new THREE.Box3().setFromObject(gltf.scene);
+    const box = new THREE.Box3().setFromObject(scene);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     const scale = LOGO_SPAN / Math.max(size.x, size.y, size.z, 1e-4);
     return { scale, offset: [-center.x, -center.y, -center.z] as const };
-  }, [gltf.scene]);
+  }, [scene]);
 
   useEffect(() => {
-    gltf.scene.traverse((obj) => {
+    scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh === true) {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
       }
     });
-  }, [gltf.scene]);
+  }, [scene]);
 
   /* Theme grade: the authored teal + mint read is the brand — both themes
      keep it untinted and only the baked emissive breathes with the rig
      (a hint in daylight, bloom fuel at night). */
   const originals = useMemo(() => {
     const map = new Map<THREE.Mesh, THREE.Material>();
-    gltf.scene.traverse((obj) => {
+    scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh === true && !Array.isArray(mesh.material)) map.set(mesh, mesh.material);
     });
     return map;
-  }, [gltf.scene]);
+  }, [scene]);
 
   const themed = useMemo(() => {
     const P = SCENE[mode];
@@ -121,26 +132,17 @@ function LogoModel(): JSX.Element {
     };
   }, [originals, themed]);
 
-  // Unmount teardown — geometries, source materials + textures, cache.
+  /* Cache registration, NOT teardown: the GLB's geometries, source materials
+     and textures belong to the cache entry (src/three/glbRegistry.ts). This
+     mount disposes none of them and never calls useGLTF.clear — the warm/evict
+     policy is the only thing that frees them, and it refuses any path that is
+     mounted, displayed or kept. acquire/release are paired in ONE effect so a
+     development double-invoke settles back to exactly one reference. */
   useEffect(() => {
-    const scene = gltf.scene;
-    const materials = gltf.materials;
+    registerGlb(MODEL_URL, "logo", gltf.scene, gltf.materials);
+    acquireGlb(MODEL_URL);
     return () => {
-      scene.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (mesh.isMesh === true) mesh.geometry.dispose();
-      });
-      Object.values(materials).forEach((material) => {
-        const std = material as THREE.MeshStandardMaterial;
-        std.map?.dispose();
-        std.normalMap?.dispose();
-        std.metalnessMap?.dispose();
-        std.roughnessMap?.dispose();
-        std.emissiveMap?.dispose();
-        std.aoMap?.dispose();
-        material.dispose();
-      });
-      useGLTF.clear(MODEL_URL);
+      releaseGlb(MODEL_URL);
     };
   }, [gltf.scene, gltf.materials]);
 
@@ -198,9 +200,22 @@ function LogoModel(): JSX.Element {
     <group ref={group}>
       <group scale={norm.scale}>
         <group position={norm.offset}>
-          <primitive object={gltf.scene} />
+          <primitive object={scene} />
         </group>
       </group>
     </group>
   );
+}
+
+/**
+ * Route-level eviction for the brand mark.
+ *
+ * The logo is not a product, so the showroom's keep set does not cover it —
+ * but the ownership rule still holds: a component's cleanup must never clear
+ * the loader cache. Home evicts it when the session leaves the 3D routes,
+ * which is one explicit slot alongside the <=3 product entries. The registry
+ * still refuses if the logo is somehow mounted.
+ */
+export function evictLogo(): boolean {
+  return evictGlb(MODEL_URL, new Set<string>(), "route:left-3d");
 }

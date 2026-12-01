@@ -7,12 +7,21 @@ import * as THREE from "three";
 import { PART_CALLOUTS } from "../content";
 import { useLocale } from "../locale";
 import { lerp, motionState, phase } from "../motion";
-import { bumpDiag, FLAGS, noteDiag, timedFrame } from "../perf/probe";
+import { bumpDiag, FLAGS, timedFrame } from "../perf/probe";
 import { markStageLoading, markStageReady, showroomState } from "../showroom";
 import { useIsMobile, useViewportTier } from "../responsive";
 import { suspenseFallback } from "../perf/SuspenseProbe";
 import { logGlb } from "../perf/timeline";
 import { SCENE, useTheme } from "../theme";
+import {
+  acquireGlb,
+  evictGlb,
+  isMounted,
+  notePreload,
+  registerGlb,
+  releaseGlb,
+  warmPaths,
+} from "./glbRegistry";
 
 /**
  * The flagship product: the NNS telematics tracker — the real hardware
@@ -46,17 +55,20 @@ const CYCLE = 11;
  *  Deliberately NOT called at module scope: that made every route fetch
  *  2.5 MB it might never render. */
 export function preloadTracker(): void {
+  if (isMounted(MODEL_URL) || warmPaths().includes(MODEL_URL)) {
+    logGlb("preload", MODEL_URL, "tracker", "preloadTracker:skipped-already-warm");
+    return;
+  }
   bumpDiag("glbLoads");
   logGlb("preload", MODEL_URL, "tracker", "preloadTracker");
   useGLTF.preload(MODEL_URL, false, true);
+  notePreload(MODEL_URL, "tracker");
 }
 
-/** Evict the loader-cache entry (showroom's far-neighbor cleanup). */
-export function clearTracker(): void {
-  bumpDiag("glbClears");
-  noteDiag("lastClear", "tracker");
-  logGlb("clear", MODEL_URL, "tracker", "clearTracker");
-  useGLTF.clear(MODEL_URL);
+/** Evict the tracker GLB — the registry disposes and refuses
+ *  mounted/displayed/kept. */
+export function evictTracker(keep: ReadonlySet<string>): boolean {
+  return evictGlb(MODEL_URL, keep, "warm-policy");
 }
 
 interface SpotSpec {
@@ -113,6 +125,11 @@ function TrackerModel(): JSX.Element {
   const tier = useViewportTier();
 
   const gltf = useGLTF(MODEL_URL, false, true);
+  /* PER-MOUNT CLONE — `useGLTF` hands the SAME scene object to every mount and
+     an Object3D has one parent, so overlapping mounts would reparent it.
+     clone() shares geometry and material references: a node-tree walk, zero
+     extra GPU memory. See src/three/glbRegistry.ts for the ownership rule. */
+  const scene = useMemo(() => gltf.scene.clone(), [gltf.scene]);
 
   // Showroom poster crossfade: mounting here means the GLB is decoded.
   useEffect(() => {
@@ -124,7 +141,7 @@ function TrackerModel(): JSX.Element {
 
   // ── Auto-centering + scale normalization (Box3 on mount) ──────────────
   const norm = useMemo(() => {
-    const box = new THREE.Box3().setFromObject(gltf.scene);
+    const box = new THREE.Box3().setFromObject(scene);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     const scale = TRACKER_SPAN / Math.max(size.x, size.y, size.z, 1e-4);
@@ -132,19 +149,19 @@ function TrackerModel(): JSX.Element {
       scale,
       offset: [-center.x, -center.y, -center.z] as const,
     };
-  }, [gltf.scene]);
+  }, [scene]);
 
   // Every mesh casts onto the daylight shadow catcher AND self-receives the
   // key light (ribbed housing shading) — normalBias at the light kills acne.
   useEffect(() => {
-    gltf.scene.traverse((obj) => {
+    scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh === true) {
         mesh.castShadow = true;
         mesh.receiveShadow = true;
       }
     });
-  }, [gltf.scene]);
+  }, [scene]);
 
   /* Material harmony: keep the authored PBR set (albedo carries the ports,
      screws and connector detail; the normal map the bevels; the MR map the
@@ -154,12 +171,12 @@ function TrackerModel(): JSX.Element {
      loader's originals kept pristine as clone sources. */
   const originals = useMemo(() => {
     const map = new Map<THREE.Mesh, THREE.Material>();
-    gltf.scene.traverse((obj) => {
+    scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh === true && !Array.isArray(mesh.material)) map.set(mesh, mesh.material);
     });
     return map;
-  }, [gltf.scene]);
+  }, [scene]);
 
   const themed = useMemo(() => {
     const P = SCENE[mode];
@@ -205,27 +222,17 @@ function TrackerModel(): JSX.Element {
 
   // ── Unmount teardown: everything the GLB brought in goes back out ─────
   // Geometries + source materials + their textures, then the drei/useLoader
-  // cache entry, so the next mount (product switch back, or a route return)
-  // reloads from a clean slate instead of touching disposed GPU resources.
+  /* Cache registration, NOT teardown: the GLB's geometries, source materials
+     and textures belong to the cache entry (src/three/glbRegistry.ts). This
+     mount disposes none of them and never calls useGLTF.clear — the warm/evict
+     policy is the only thing that frees them, and it refuses any path that is
+     mounted, displayed or kept. acquire/release are paired in ONE effect so a
+     development double-invoke settles back to exactly one reference. */
   useEffect(() => {
-    const scene = gltf.scene;
-    const materials = gltf.materials;
+    registerGlb(MODEL_URL, "tracker", gltf.scene, gltf.materials);
+    acquireGlb(MODEL_URL);
     return () => {
-      scene.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (mesh.isMesh === true) mesh.geometry.dispose();
-      });
-      Object.values(materials).forEach((material) => {
-        const std = material as THREE.MeshStandardMaterial;
-        std.map?.dispose();
-        std.normalMap?.dispose();
-        std.metalnessMap?.dispose();
-        std.roughnessMap?.dispose();
-        std.aoMap?.dispose();
-        std.emissiveMap?.dispose();
-        material.dispose();
-      });
-      useGLTF.clear(MODEL_URL);
+      releaseGlb(MODEL_URL);
     };
   }, [gltf.scene, gltf.materials]);
 
@@ -328,7 +335,7 @@ function TrackerModel(): JSX.Element {
           that parks the bbox center exactly on the group origin. */}
       <group scale={norm.scale}>
         <group position={norm.offset}>
-          <primitive object={gltf.scene} />
+          <primitive object={scene} />
         </group>
       </group>
 

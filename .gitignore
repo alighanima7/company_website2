@@ -20,4 +20,4 @@ build/
 # therefore NOT for public release - the site auto-deploys from main.
 # DELETE THE "public/media/" LINE BELOW once a clean, licensed clip is in
 # place and `npm run video` has been re-run. Keep .env*.local ignored always.
-public/media/
+

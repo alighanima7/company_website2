@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { JSX, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 
 import { BRAND, CONTACT, COPY, DOMAINS, HOME_MAP, STATS } from "../content";
 import {
-  attachHeroScroll,
+  attachCurtain,
   heroBand,
   heroBeginDrag,
   heroDragRotate,
@@ -40,6 +40,9 @@ export function HomePage(): JSX.Element {
   const cueRef = useRef<HTMLDivElement | null>(null);
   const bandRef = useRef<HTMLElement | null>(null);
   const grabRef = useRef<HTMLDivElement | null>(null);
+  const sheetRef = useRef<HTMLElement | null>(null);
+  const hideMarkRef = useRef<HTMLDivElement | null>(null);
+  const showMarkRef = useRef<HTMLDivElement | null>(null);
   const [hintGone, setHintGone] = useState(hintDismissed);
 
   useEffect(() => {
@@ -116,11 +119,24 @@ export function HomePage(): JSX.Element {
         if (el === null) continue;
         const r = el.getBoundingClientRect();
         if (r.height < 1) continue;
-        if ((r.top + r.bottom) / 2 > bandRect.top + bandH / 2) continue;
+        /* Upper half of the VIEWPORT, not of the band's scrolled rect —
+           same reason as above. This is what excludes the phone's bottom
+           nav bar (measured centre 820 of an 844 viewport). */
+        if ((r.top + r.bottom) / 2 > window.innerHeight / 2) continue;
         if (r.bottom > chrome) chrome = r.bottom;
       }
-      heroBand.chromeBottom = Math.max(0, Math.min(0.5, (chrome - bandRect.top) / bandH));
-      band.style.setProperty("--hero-chrome", `${String(Math.round(chrome - bandRect.top))}px`);
+      /* NOT relative to the band's current viewport rect. The chrome is
+         `position: fixed`, so its rect is already scroll-invariant, while
+         `bandRect.top` goes large-negative as soon as the page is scrolled.
+         Subtracting it turned 73px of chrome into ~3173px of padding on a
+         mid-page load, and since the band is `content-box` that padding is
+         ADDED to its `100lvh` height: measured 4032px instead of 900, which
+         moved every position below it by 3132px.
+ 
+         The band's document top is 0 — it is the first section — so the
+         chrome's viewport-space bottom IS its offset within the band. */
+      heroBand.chromeBottom = Math.max(0, Math.min(0.5, chrome / bandH));
+      band.style.setProperty("--hero-chrome", `${String(Math.round(chrome))}px`);
 
       /* The copy's own bottom, relative to the BAND, measured after the
          chrome has moved it — the emblem is fitted below this, so
@@ -134,11 +150,6 @@ export function HomePage(): JSX.Element {
     measureCopy();
     void document.fonts?.ready.then(measureCopy);
 
-    /* One passive listener + one rAF inside heroAnchor drives the release
-       — and crucially drives the plate's transform and the emblem's anchor
-       from the SAME scroll read, so they cannot drift apart. */
-    const detachScroll =
-      band === null ? undefined : attachHeroScroll(band, cueRef.current);
 
     /* The rotate surface tracks the emblem's projected box, which the
        scene publishes each frame. Written here on its own rAF because it
@@ -152,7 +163,7 @@ export function HomePage(): JSX.Element {
       const el = grabRef.current;
       if (el === null) return;
       const h = heroBand.hit;
-      const gone = heroBand.release >= 1 || h.w < 2 || heroBand.plateOpacity <= 0;
+      const gone = heroBand.curtained || h.w < 2 || heroBand.plateOpacity <= 0;
       if (gone) {
         // Cheap early-out: once the hero has left, this rAF runs for the
         // whole of Act 2 and should cost a comparison, not a string.
@@ -183,12 +194,41 @@ export function HomePage(): JSX.Element {
       reveals?.();
       detach?.();
       io?.disconnect();
-      detachScroll?.();
       cancelAnimationFrame(grabFrame);
       window.removeEventListener("resize", measureCopy);
       document.body.removeAttribute("data-hero-band");
       resetHeroBand();
     };
+  }, []);
+
+  /* ── The curtain ─────────────────────────────────────────────────
+     A LAYOUT effect, not a passive one. It runs after the DOM is in place
+     but BEFORE the browser paints, so the very first painted frame already
+     has the right answer — no flash of the plate or the mark when the page
+     loads already scrolled (reload mid-page, scroll restoration, back/
+     forward, a hash jump into Home).
+
+     `attachCurtain` makes that first decision synchronously from cached
+     numbers, then hands over to two IntersectionObserver sentinels. Its
+     passive scroll listener stays armed as the fail-safe: it is what covers
+     a browser without IntersectionObserver, and the restore race where the
+     scroll position lands after React has mounted but before the observer
+     has delivered anything. It compares `scrollY` against two cached
+     numbers — no layout read, and it writes no transform. */
+  useLayoutEffect(() => {
+    const sheet = sheetRef.current;
+    const hideMark = hideMarkRef.current;
+    const showMark = showMarkRef.current;
+    if (sheet === null || hideMark === null || showMark === null) return undefined;
+    /* No React state rides on this. The rotate surface stays mounted and
+       is covered by the sheet's own z-order — which is the design, and
+       also keeps keyboard focus if someone tabbed to it before scrolling.
+       So the whole curtain path is zero-render. */
+    const handle = attachCurtain(sheet, hideMark, showMark);
+    /* Fonts landing changes the sheet's height, which moves both
+       thresholds. Cheap, and only on the two events that can move them. */
+    void document.fonts?.ready.then(handle.remeasure);
+    return handle.detach;
   }, []);
 
   /* ── The rotate gesture ──────────────────────────────────────────
@@ -346,7 +386,22 @@ export function HomePage(): JSX.Element {
 
       {/* ── The band's other half: everything that needed a scrim is here
              instead, on the themed background at the page's own contrast. */}
-      <section className="home-intro">
+      {/* THE CURTAIN. An opaque sheet in `main` (z-index 10), which already
+          sits above the fixed plate and canvas (both z-index 0), so it
+          slides up over the hero on the compositor with no JavaScript in
+          the path. Its background is `var(--bg)` — the same token
+          `.stage-flat` paints behind the canvas — so the edge where the
+          hero hands over to Act 2 cannot be seen.
+
+          It is taller than the viewport on purpose: the extra height is the
+          window in which the hero can be swapped out unseen. See
+          `--curtain-extra`. */}
+      <section className="home-intro" ref={sheetRef}>
+        {/* The two sentinels. Hidden, zero-size, placed inside the covering
+            window: the hero is dropped when the first passes the viewport
+            top and picked back up when the second comes back below it. */}
+        <div className="curtain-mark curtain-mark-show" ref={showMarkRef} aria-hidden="true" />
+        <div className="curtain-mark curtain-mark-hide" ref={hideMarkRef} aria-hidden="true" />
         {/* The licence badge lives here, not on the plate: it is not headline
             material, it cost ~40px of the only dark strip in the frame, and
             it carries a backdrop-filter that must not sit over the canvas. */}

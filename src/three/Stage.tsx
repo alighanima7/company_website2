@@ -298,19 +298,15 @@ function HeroClear(): null {
     [gl, mode, route],
   );
 
-  /* Transparent only while the plate still covers something. The release
-     SLIDES the plate off the top rather than fading it, so the flip happens
-     at release === 1 — the moment the plate occupies zero pixels. At that
-     instant the canvas is compositing over `.stage-flat`, which carries the
-     same `p.canvas` colour, so turning the clear opaque changes nothing on
-     screen and Act 2 renders on exactly the background it always did. */
+  /* Transparent only while the hero is actually on show. The flip happens
+     when the curtain has covered the viewport, so at that instant nothing
+     of the canvas is visible and the change cannot be seen. Both sides of
+     the handover are `var(--bg)` anyway — the opaque sheet above and
+     `.stage-flat` behind — which is the same argument that made the Gate 3
+     flip invisible. */
   const wanted = useCallback(
     (): number =>
-      POSTER.on
-        ? 0
-        : route === "home" && heroBand.release < 1 && heroBand.plateOpacity > 0
-          ? 0
-          : 1,
+      POSTER.on ? 0 : route === "home" && !heroBand.curtained ? 0 : 1,
     [route],
   );
 
@@ -621,6 +617,21 @@ export function Stage(): JSX.Element {
           }}
           onCreated={({ gl }) => {
             gl.setClearColor(SCENE[getTheme()].canvas, POSTER.on ? 0 : 1);
+            /* Shader-error diagnostics OFF in the shipped build.
+ 
+               `renderer.debug.checkShaderErrors` defaults to true and is the
+               only caller of `getProgramInfoLog`/`getShaderInfoLog`. Those
+               two were MEASURED at 340ms and 39ms of self time during a
+               single momentum scroll on this laptop — 41% of all script time
+               in the trace, and 55% on the phone profile — because the six
+               programs Act 2 needs link lazily, mid-scroll. Querying the
+               link status is also a synchronous stall on the driver, which
+               is what defeats parallel shader compilation.
+ 
+               It stays ON wherever shaders are actually worked on: the dev
+               server, and any `?perf=1` session. `check:launch` asserts it
+               is off in a production bundle. */
+            gl.debug.checkShaderErrors = import.meta.env.DEV || PERF;
             // ?perf=1 only (the call is a no-op otherwise): from here on every
             // setPixelRatio/setSize — R3F's own included — lands on the timeline.
             wrapRendererCalls(gl);

@@ -322,6 +322,47 @@ if (!existsSync("dist")) {
   }
 }
 
+/* ── 8. Shader diagnostics must be OFF in the shipped bundle ──────────────
+   `renderer.debug.checkShaderErrors` defaults to TRUE in three, and it is
+   the only caller of getProgramInfoLog/getShaderInfoLog. Measured on a
+   single momentum scroll over Home: 340ms in getProgramInfoLog and 39ms in
+   getShaderInfoLog — 41% of all script time in the trace, 55% on the phone
+   profile — because querying link status blocks on the driver.
+
+   Stage sets it from `import.meta.env.DEV || PERF`. Vite folds DEV to
+   `false` in a production build, leaving only the runtime `?perf=1` flag,
+   so what this asserts is that nothing re-enables it unconditionally. */
+console.log(`
+[8] shader diagnostics  (renderer.debug.checkShaderErrors)`);
+if (!existsSync("dist/assets")) {
+  note("no dist/assets - build first to check the shader-diagnostics invariant");
+} else {
+  const js = readdirSync("dist/assets").filter((f) => f.endsWith(".js"));
+  let mentions = 0;
+  const forced = [];
+  for (const f of js) {
+    const src = readFileSync(`dist/assets/${f}`, "utf8");
+    if (!src.includes("checkShaderErrors")) continue;
+    mentions += 1;
+    /* Minified `true` is `!0`. Any of these would mean the shipped bundle
+       turns the diagnostics on regardless of the perf flag. */
+    for (const bad of ["checkShaderErrors=!0", "checkShaderErrors = !0", "checkShaderErrors=true", "checkShaderErrors = true"]) {
+      if (src.includes(bad)) forced.push(`${f}: ${bad}`);
+    }
+  }
+  if (mentions === 0) {
+    fail(
+      "no bundle sets renderer.debug.checkShaderErrors\n" +
+        "   three defaults it to TRUE, so the shipped build would call\n" +
+        "   getProgramInfoLog on every shader link (measured 340ms over one scroll).",
+    );
+  } else if (forced.length > 0) {
+    fail(`checkShaderErrors is forced ON in the shipped bundle:\n   ${forced.join("\n   ")}`);
+  } else {
+    ok(`set, and never forced on (${String(mentions)} bundle${mentions === 1 ? "" : "s"} reference it)`);
+  }
+}
+
 /* ── Summary ───────────────────────────────────────────────────────────── */
 console.log("\n=== Summary ===");
 if (problems.length === 0) {

@@ -153,10 +153,14 @@ export const heroBand: {
   visible: boolean;
   phase: number;
   mode: PlateMode;
-  /** How far the band has scrolled away, 0 → 1 across its own height.
-   *  Moves the plate and the emblem's anchor by the SAME amount, from the
-   *  same rAF read, so the emblem cannot slide off the platform. */
-  release: number;
+  /** True once the opaque intro sheet fully covers the viewport, so the
+   *  hero is behind it and can stop existing: plate hidden, video paused,
+   *  emblem not rendered, canvas clear back to opaque.
+   *
+   *  Set by two IntersectionObserver sentinels, NOT per frame. Nothing in
+   *  the hero is driven by scroll any more — the hero is fixed and static
+   *  and the page slides over it. This boolean is the whole coupling. */
+  curtained: boolean;
   /** Bottom of the band's copy, as a fraction of the VIEWPORT height —
    *  measured, not assumed. The emblem is fitted BELOW it, so "the headline
    *  never overlaps the logo" is a structural property rather than a tuned
@@ -186,7 +190,7 @@ export const heroBand: {
   visible: true,
   phase: 0,
   mode: "css",
-  release: 0,
+  curtained: false,
   copyBottom: 0.3,
   chromeBottom: 0.09,
   hit: { x: 0, y: 0, w: 0, h: 0 },
@@ -270,28 +274,25 @@ export function resetHeroView(): void {
   heroView.lastInteract = 0;
 }
 
-/* The plate's pose is decided by the runway (attachHeroScroll, below) but
-   written to the DOM by the layer that owns the element (HeroPlate), which
-   also owns the hide/pause ORDERING. One publisher, one writer, one listener.
+/* The plate is decided here and written to the DOM by the layer that owns
+   the element (HeroPlate), which also owns the hide/pause ORDERING. One
+   publisher, one writer, one listener.
 
-   It carries BOTH opacity and translate: the release slides the plate off the
-   top rather than cross-fading it, and the fallback path (reduced motion, or
-   if the slide ever has to go) uses the opacity instead. */
-export interface PlatePose {
-  readonly opacity: number;
-  /** CSS pixels, negative = up. */
-  readonly translateY: number;
-}
+   It carries VISIBILITY only. Gate 4 passed a transform through here so the
+   plate could slide away under the scroll; that is exactly what desynced
+   from the compositor on a real device — measured 83 dropped frames and a
+   826ms frame over one momentum fling, with a blank strip opening between
+   the plate's edge and the page content. The plate no longer moves at all,
+   so there is nothing to keep in sync. */
+let plateSink: ((hidden: boolean) => void) | null = null;
 
-let plateSink: ((pose: PlatePose) => void) | null = null;
-
-export function setPlateSink(fn: ((pose: PlatePose) => void) | null): void {
+export function setPlateSink(fn: ((hidden: boolean) => void) | null): void {
   plateSink = fn;
 }
 
-export function writePlate(pose: PlatePose): void {
-  heroBand.plateOpacity = pose.opacity;
-  plateSink?.(pose);
+export function writePlate(hidden: boolean): void {
+  heroBand.plateOpacity = hidden ? 0 : 1;
+  plateSink?.(hidden);
 }
 
 /** Reset on leaving Home, so a later visit starts from the top of the film
@@ -301,7 +302,7 @@ export function resetHeroBand(): void {
   heroBand.visible = true;
   heroBand.phase = 0;
   heroBand.mode = "css";
-  heroBand.release = 0;
+  heroBand.curtained = false;
   heroBand.copyBottom = 0.3;
   heroBand.chromeBottom = 0.09;
   heroBand.hit = { x: 0, y: 0, w: 0, h: 0 };
@@ -309,75 +310,131 @@ export function resetHeroBand(): void {
   resetHeroView();
 }
 
-/* ── The band's scroll ───────────────────────────────────────────────────
-   One passive scroll listener that only raises a flag, and one rAF that
-   does all the reading and writing. That shape matters twice over:
+/* ── The curtain ─────────────────────────────────────────────────────────
+   The hero does not move. The page scrolls over it: the intro section is an
+   opaque sheet in `main` (z-index 10, already above the fixed plate and
+   canvas at z-index 0), so it slides up and covers the hero natively, on the
+   compositor, with no JavaScript in the path at all.
 
-     · a scroll burst costs ONE layout read per frame, not one per event;
-     · the plate's transform and the emblem's anchor are computed from the
-       SAME scroll value in the SAME frame, so they move together. They may
-       both trail the OS scroll by a frame, but they cannot trail EACH
-       OTHER — the only thing that would let the emblem slide off the
-       platform. (This is why the plate is not handed to a CSS
-       scroll-timeline: that would put it on the compositor's clock while
-       the emblem stayed on rAF, and in Chrome they would visibly diverge.)
+   The ONE thing JS still decides is when the hero may stop existing. That is
+   a boolean, flipped by two IntersectionObserver sentinels placed inside the
+   covering window — never a per-frame read.
 
-   `release` now runs over the BAND's own height rather than a pinned
-   runway's, which makes `translateY` exactly `-scrollY`: the fixed plate
-   tracks the document one-for-one and reads as a normal block scrolling
-   away. The rAF is still load-bearing even so — the emblem lives in a
-   fixed canvas and can only be moved by JS.
+   The window: the sheet covers the whole viewport for
+   `scrollY ∈ [T, T + E]`, where T is the sheet's top and `E = sheetHeight -
+   viewport`. Both thresholds sit strictly inside it, so the flip is invisible
+   in both directions; `E` has to be non-zero or there is no room for
+   hysteresis and one late frame reopens the blank strip. */
 
-   Progress comes from the BAND's own rect, never from window.innerHeight,
-   so an iOS toolbar changing the visual viewport cannot move it. */
+/** Where in the covering window the hero is dropped (scrolling down) and
+ *  picked back up (scrolling up). Fractions of E; show < hide is what stops
+ *  it flapping at the boundary. */
+const CURTAIN_HIDE_AT = 0.7;
+const CURTAIN_SHOW_AT = 0.3;
 
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
+export interface CurtainHandle {
+  detach: () => void;
+  /** Re-measure after a resize or a font landing. */
+  remeasure: () => void;
 }
 
-export function attachHeroScroll(
-  band: HTMLElement,
-  cue: HTMLElement | null,
-): () => void {
-  let frame = 0;
-  let stopped = false;
-  let paintedCue = -1;
+/**
+ * Watch the curtain and publish `heroBand.curtained`.
+ *
+ * Nothing in React depends on it: the plate is written through its sink and
+ * the scene reads the flag in `useFrame`, so a crossing costs zero renders.
+ */
+export function attachCurtain(
+  sheet: HTMLElement,
+  hideMark: HTMLElement,
+  showMark: HTMLElement,
+): CurtainHandle {
+  let applied: boolean | null = null;
+  /* Document-space thresholds, cached at measure time. The fail-safe below
+     compares `scrollY` against these NUMBERS — it never reads layout, so it
+     cannot reintroduce the per-scroll forced layout that caused the stutter. */
+  let hideAt = Infinity;
+  let showAt = Infinity;
+  /** The sheet's own top, in document space. The FIRST decision uses this
+   *  rather than the two thresholds. */
+  let sheetTop = Infinity;
 
-  const tick = (): void => {
-    frame = 0;
-    if (stopped) return;
-    const bandPx = Math.max(1, band.offsetHeight);
-    const travelled = -band.getBoundingClientRect().top;
-    const release = clamp01(travelled / bandPx);
-    heroBand.release = release;
-    writePlate({ opacity: 1, translateY: -release * bandPx });
-
-    /* The cue is painted from this tick rather than from a rAF of its own:
-       it is a pure function of the same scroll read, and a second always-on
-       rAF would burn a frame callback on Home even while nothing scrolls.
-       It dies over the first ~14% of the band — "scroll to explore" has
-       been answered the moment the page moves. */
-    if (cue !== null) {
-      const o = clamp01(1 - release * 7);
-      if (paintedCue !== o) {
-        paintedCue = o;
-        cue.style.opacity = String(o);
-      }
-    }
+  const apply = (next: boolean): void => {
+    if (next === applied) return;
+    applied = next;
+    heroBand.curtained = next;
+    writePlate(next);
   };
 
-  const request = (): void => {
-    if (frame === 0 && !stopped) frame = requestAnimationFrame(tick);
+  const remeasure = (): void => {
+    const top = sheet.getBoundingClientRect().top + window.scrollY;
+    sheetTop = top;
+    /* `innerHeight`, deliberately — the one place it is right. Everything
+       GEOMETRIC here is `lvh` so an iOS toolbar cannot resize it, but the
+       question this asks is "does the sheet cover what the visitor can
+       actually see", which is the visual viewport. With the toolbar out
+       `innerHeight` is smaller, so the window comes out LARGER: the error
+       is in the safe direction. */
+    const extra = Math.max(0, sheet.offsetHeight - window.innerHeight);
+    hideAt = top + extra * CURTAIN_HIDE_AT;
+    showAt = top + extra * CURTAIN_SHOW_AT;
   };
 
-  tick();
-  window.addEventListener("scroll", request, { passive: true });
-  window.addEventListener("resize", request);
-  return () => {
-    stopped = true;
-    if (frame !== 0) cancelAnimationFrame(frame);
-    window.removeEventListener("scroll", request);
-    window.removeEventListener("resize", request);
+  /** The fail-safe, and the fix for the restore race. Passive, and it only
+   *  ever flips a boolean: it writes no transform, no anchor, no offset.
+   *  It runs even when IntersectionObserver is healthy, because scroll
+   *  RESTORATION can land the page mid-document before the observer has
+   *  delivered its first callback. */
+  const onScroll = (): void => {
+    const y = window.scrollY;
+    if (y >= hideAt) apply(true);
+    else if (y <= showAt) apply(false);
+  };
+
+  remeasure();
+  /* THE FIRST DECISION IS NOT `onScroll`.
+ 
+     Between the two thresholds the state is deliberately ambiguous — that
+     is what hysteresis IS — so a page that LOADS there (reload mid-page,
+     scroll restoration, back/forward, a hash jump) satisfies neither test
+     and keeps whatever it started with. Measured: loading at top + E/2 left
+     the hero shown with the curtain fully over it.
+ 
+     On the first decision there is no history to preserve, so ask the
+     unambiguous question instead: is the sheet's top at or above the
+     viewport's? If it is, the sheet covers the hero — or is already past
+     it — and the hero must not exist. Callers run this from a layout
+     effect, so it lands before the first paint. */
+  apply(window.scrollY >= sheetTop);
+
+  let io: IntersectionObserver | null = null;
+  if (typeof IntersectionObserver === "function") {
+    io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const above = e.boundingClientRect.top <= 0;
+          if (e.target === hideMark && above) apply(true);
+          if (e.target === showMark && !above) apply(false);
+        }
+      },
+      { threshold: 0 },
+    );
+    io.observe(hideMark);
+    io.observe(showMark);
+  }
+
+  window.addEventListener("scroll", onScroll, { passive: true });
+  window.addEventListener("resize", remeasure);
+
+  return {
+    detach: () => {
+      io?.disconnect();
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", remeasure);
+    },
+    remeasure: () => {
+      remeasure();
+      onScroll();
+    },
   };
 }
-

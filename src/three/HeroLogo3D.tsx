@@ -320,12 +320,12 @@ function HeroLogoModel(): JSX.Element {
       const g = group.current;
       if (g === null) return;
 
-      /* Gate: the release has carried the band off the top, the plate has
-         faded, or the band is off screen. Hide once and do nothing further -
-         Act 2 must not pay for a logo nobody can see. The `release >= 1`
-         arm is what stops the emblem being drawn a full band height above
-         the viewport for the whole of Act 2. */
-      const fade = heroBand.visible && heroBand.release < 1 ? heroBand.plateOpacity : 0;
+      /* Gate: the curtain has covered the hero, or the band is off screen.
+         Hide once and do nothing further — Act 2 must not pay for a mark
+         nobody can see. `curtained` is a boolean set by two sentinels, not
+         a per-frame scroll read: the mark never moves with the scroll any
+         more, so there is nothing to track. */
+      const fade = heroBand.visible && !heroBand.curtained ? heroBand.plateOpacity : 0;
       if (fade <= FADE_FLOOR) {
         if (g.visible) {
           g.visible = false;
@@ -371,8 +371,10 @@ function HeroLogoModel(): JSX.Element {
           v.pitch *= 1 - k;
         }
       }
+      /* The sway also stops once the curtain is down: there is no reason
+         to keep the loop busy animating something nobody can see. */
       const sway =
-        resting && !motionState.reduced && !document.hidden
+        resting && !motionState.reduced && !document.hidden && !heroBand.curtained
           ? Math.sin(state.clock.elapsedTime * 0.3) * 0.045
           : 0;
 
@@ -383,12 +385,15 @@ function HeroLogoModel(): JSX.Element {
       /* Band fraction → camera basis. Screen-space, so the rig's truck and
          parallax cancel and the mark stays over the platform.
 
-         `release` shifts the anchor up by exactly the fraction the plate is
-         translated by, from the SAME rAF read — that is what keeps the
-         emblem on the platform while the hero slides away. */
+         The anchor is a pure function of the video's loop clock now. It
+         used to be shifted by the scroll as well, which moved the mark
+         along the camera's UP axis at a fixed DEPTH while its orientation
+         stayed `camera.quaternion` — so it was never re-aimed at the lens
+         and the view angle swung 39° on desktop and 50° on a phone,
+         measured. That is what read as the mark tilting and stacking. */
       const { right, up } = bandToCamera(
         platform.x,
-        platform.y - FLOAT - heroBand.release,
+        platform.y - FLOAT,
         camera.fov,
         aspect,
         DEPTH,
@@ -453,7 +458,7 @@ function HeroLogoModel(): JSX.Element {
          constant for the measurement. */
       const hitH = worldH * (state.size.height / bandH);
       const hitW = hitH * norm.aspect * YAW_WIDTH_PEAK;
-      const baseScreenY = (platform.y - FLOAT - heroBand.release) * state.size.height;
+      const baseScreenY = (platform.y - FLOAT) * state.size.height;
       heroBand.hit.w = hitW;
       heroBand.hit.h = hitH;
       heroBand.hit.x = platform.x * state.size.width - hitW / 2;

@@ -3018,12 +3018,11 @@ a:focus-visible {
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
-  /* Pose is written directly by the band's rAF (see HeroPlate's sink), so
-     no transition: a transition would fight every frame. The translate is
-     exactly `-scrollY`, so this fixed plate tracks the document one-for-one
-     and reads as a normal block scrolling away; the transform is promoted
-     so that tracking is composited. */
-  will-change: transform, opacity;
+  /* No `will-change`, and nothing writes a transform here any more. The
+     plate is fixed and STATIC: the page scrolls over it. Promoting a layer
+     that never changes only costs memory, and the per-frame transform this
+     used to carry is exactly what came adrift of the compositor's scroll
+     (measured: 83 dropped frames and a 826ms frame on one fling). */
 }
 @supports (height: 100lvh) {
   /* Match .stage exactly, so an iOS toolbar slide never resizes either. */
@@ -3215,15 +3214,66 @@ html[lang="en"] .home-band h1 {
 /* The cut to the themed page. Crisp on purpose: a fade through the mid-greys
    belongs to neither side, and in dark theme (#0b1619) it is invisible
    anyway — so the same treatment would read as two different things. */
+/* ── THE CURTAIN ─────────────────────────────────────────────────────
+   The intro doubles as the sheet that covers the hero. `main` is z-index
+   10 and both `.hero-plate` and `.stage` are z-index 0, so page content
+   already stacks above the hero — it just had no background. Giving it one
+   turns it into a curtain, with the scrolling done natively by the
+   compositor and no JavaScript in the path.
+
+   `z-index: 1` puts it above the FIXED `.hero-grab` as well: positioned
+   elements beat in-flow ones at the same level regardless of order, so
+   without this the rotate surface would keep taking touches through the
+   sheet.
+
+   THE HEIGHT IS THE TUNABLE. The sheet must be taller than the viewport,
+   because the extra height IS the window in which the hero can be swapped
+   out unseen: it fully covers for `scrollY ∈ [top, top + E]`, and both
+   thresholds live strictly inside that. With E = 0 the flip point is a
+   single scroll position and one late frame reopens the blank strip.
+   E = 40lvh is 360px at 900 tall, giving 0.4·E = 144px of hysteresis —
+   about 2.9 frames at 3000px/s. Lower it and the flip gets tighter;
+   raise it and the section gets emptier. */
+:root {
+  --curtain-extra: 40lvh;
+}
+
 .home-intro {
   position: relative;
+  z-index: 1;
+  /* The same token `.stage-flat` paints behind the canvas, so the handover
+     edge into Act 2 is invisible. */
+  background: var(--bg);
+  min-height: calc(100lvh + var(--curtain-extra));
   border-top: 1px solid rgba(63, 217, 127, 0.22);
-  padding: clamp(40px, 7svh, 76px) 4vw clamp(32px, 6svh, 64px);
+  /* lvh, not svh: an iOS toolbar must not resize the sheet mid-scroll. */
+  padding: clamp(40px, 7lvh, 76px) 4vw clamp(32px, 6lvh, 64px);
   display: grid;
+  /* Centred in the SHEET, not in the first screenful. The sheet is taller
+     than the viewport on purpose, and the window in which it fully covers
+     is its middle — so centring here is what puts the copy mid-screen at
+     exactly the moment the curtain is doing its job. `start` left the
+     covering frame completely blank. */
+  align-content: center;
   justify-items: center;
   gap: 20px;
   text-align: center;
 }
+
+/* The sentinels. Zero-size and invisible; their only job is to be
+   somewhere specific in the document for the observer to watch. Placed as
+   fractions of the extra height, matching CURTAIN_SHOW_AT / _HIDE_AT in
+   heroAnchor.ts. */
+.curtain-mark {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
+  visibility: hidden;
+}
+.curtain-mark-show { top: calc(var(--curtain-extra) * 0.3); }
+.curtain-mark-hide { top: calc(var(--curtain-extra) * 0.7); }
 .home-intro .sub {
   max-width: 62ch;
 }

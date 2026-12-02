@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { JSX } from "react";
 
 import {
@@ -9,7 +9,7 @@ import {
   loopPhase,
   setPlateSink,
 } from "../heroAnchor";
-import type { PlateMode, PlatePose } from "../heroAnchor";
+import type { PlateMode } from "../heroAnchor";
 import { setPlateState } from "../perf/timeline";
 import { useIsCoarse } from "../responsive";
 
@@ -66,63 +66,55 @@ export function HeroPlate(): JSX.Element {
     console.error(`hero plate: falling back to the CSS plate (${why})`);
   };
 
-  /* ── The release, and its ORDERING ─────────────────────────────────
-     The runway publishes a pose; this is the only thing that touches the DOM
-     for it, so the sequence lives in one place.
+  /* ── The curtain, and its ORDERING ─────────────────────────────────
+     The plate NEVER MOVES. It is fixed and static, and the page scrolls
+     over it. All this sink carries is whether the curtain has covered it.
 
-     The plate SLIDES off the top rather than cross-fading — a cross-fade is
-     what made the Gate 3 exit feel abrupt. The transform comes from the same
-     rAF read as the emblem's anchor, so the two move together and the emblem
-     stays on the platform throughout. `opacity` is still honoured so the
-     reduced-motion and fallback paths work unchanged.
+     Gate 4 pushed a transform through here so the plate could slide away
+     under the scroll, from the same rAF read as the emblem's anchor. The
+     two stayed glued to each other and both came adrift of the page, which
+     the compositor was scrolling: measured 83 dropped frames and a 826ms
+     frame on one fling, with a blank strip opening at the plate's edge.
+     There is no transform here any more, and nothing to keep in sync.
 
-     Collapsing the box while it is still on screen is the one way this
-     flickers, so: reach the gone state FIRST and only then hide and pause;
-     on the way back, show BEFORE the pose leaves the gone state. */
-  useEffect(() => {
+     Hiding is still ordered: paint the hidden state first, THEN pause the
+     decoder a frame later, so a reveal that arrives immediately after
+     (a flick back up) never catches the video mid-pause.
+
+     A LAYOUT effect, and that matters. HomePage decides the curtain in its
+     own layout effect, so if this sink were registered passively it would
+     not exist yet: `writePlate` would publish into a null sink, the plate
+     would paint VISIBLE for one frame, and only the catch-up below would
+     fix it — after the flash. Measured exactly one such frame when loading
+     already scrolled past the curtain. This component is declared before
+     <main> in App, so its layout effect runs first and the sink is in
+     place before HomePage asks for anything. */
+  useLayoutEffect(() => {
     let hidden = false;
     let raf = 0;
-    const sink = (pose: PlatePose): void => {
+    const sink = (next: boolean): void => {
       const el = rootRef.current;
       if (el === null) return;
-      const gone = pose.opacity <= 0 || pose.translateY <= -el.offsetHeight + 0.5;
-      if (gone) {
-        el.style.opacity = String(pose.opacity);
-        el.style.transform = `translate3d(0, ${String(pose.translateY)}px, 0)`;
+      if (next) {
         if (hidden) return;
+        hidden = true;
+        el.style.visibility = "hidden";
         cancelAnimationFrame(raf);
         raf = requestAnimationFrame(() => {
-          hidden = true;
-          el.style.visibility = "hidden";
           videoRef.current?.pause();
         });
         return;
       }
-      if (hidden) {
-        hidden = false;
-        cancelAnimationFrame(raf);
-        el.style.visibility = "";
-        // Read back so the un-hide cannot be coalesced with the pose write
-        // into one frame that paints at the wrong place.
-        void el.offsetHeight;
-      }
-      el.style.opacity = String(pose.opacity);
-      el.style.transform = `translate3d(0, ${String(pose.translateY)}px, 0)`;
+      if (!hidden) return;
+      hidden = false;
+      cancelAnimationFrame(raf);
+      el.style.visibility = "";
+      heroBand.syncVideo?.();
     };
     setPlateSink(sink);
-    /* Catch-up write, in case a pose was published before this sink
-       existed. The band height comes from the PLATE's own box, never
-       from `window.innerHeight`: the plate is `100lvh`, and with an
-       iOS toolbar expanded `innerHeight` is ~90px smaller than that.
-       Using it here would place the plate at a different offset from
-       the one the runway's rAF computes for the emblem's anchor, and
-       the emblem would sit off the platform until the next scroll
-       event corrected it. */
-    const el0 = rootRef.current;
-    sink({
-      opacity: heroBand.plateOpacity,
-      translateY: -heroBand.release * (el0 === null ? 0 : el0.offsetHeight),
-    });
+    // Catch-up, in case the curtain was already decided before this mounted
+    // (a reload landing mid-page restores the scroll before React runs).
+    sink(heroBand.curtained);
     return () => {
       setPlateSink(null);
       cancelAnimationFrame(raf);

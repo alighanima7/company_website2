@@ -4,11 +4,7 @@
  *  1. NAV       - the heading clears the measured chrome at every viewport.
  *  2. HIT       - the rotate surface covers the mark and NOTHING else: it
  *                 must not intersect the nav, the heading or the CTAs.
- *  3. RELEASE   - per frame as the band scrolls away, the emblem's base
- *                 against the platform's real on-screen position, read from
- *                 the plate's own transformed rect. Run unrotated AND at
- *                 +/-60 deg, because a rotation that moved the mark off its
- *                 disc would be invisible to an unrotated test.
+ *  (3. the release lock is retired - see check-curtain.mjs §1.)
  *  4. ROTATION  - silhouette and seating across the yaw sweep.
  *  5. INPUT     - desktop drag; emulated touch (horizontal rotates,
  *                 VERTICAL scrolls and must never rotate); keyboard; hint
@@ -215,60 +211,12 @@ try {
     }
   }
 
-  /* ----- 3 - RELEASE LOCK, unrotated and rotated ----- */
-  console.log("\n3 - RELEASE LOCK  emblem base vs the platform's real on-screen Y");
-  console.log(
-    `  ${"viewport".padEnd(11)} ${"yaw".padEnd(6)} ${"frames".padEnd(7)} ${"max slip".padEnd(9)} ` +
-      `${"p95".padEnd(7)} ${"limit".padEnd(10)} verdict`,
-  );
-  for (const [w, h, touch, maxLim, p95Lim] of [
-    [1440, 900, false, 2, 1],
-    [390, 844, true, 4, 2],
-  ]) {
-    for (const yaw of [0, 60, -60]) {
-      const page = await open(w, h, "ar", "light", { touch });
-      await pinClip(page, 2);
-      await setView(page, yaw);
-      const samples = await page.evaluate(
-        `(async () => {
-           const band = document.querySelector('.home-band');
-           const plate = document.querySelector('.hero-plate');
-           const bandPx = band.offsetHeight;
-           const out = [];
-           const STEPS = 60;
-           for (let i = 0; i <= STEPS; i += 1) {
-             window.scrollTo(0, Math.round((bandPx * i) / STEPS));
-             window.__hero.setView(${String(yaw)}, 0);
-             await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-             const bb = window.__hero.bbox();
-             const bn = window.__hero.band();
-             if (bb === null) continue;
-             const pr = plate.getBoundingClientRect();
-             out.push({ rel: bn.release, phase: bn.phase, baseY: bb.baseY,
-                        plateTop: pr.top, plateH: pr.height, bandH: bandPx });
-           }
-           return JSON.stringify(out);
-         })()`,
-      );
-      const rows = JSON.parse(samples).filter((r) => r.rel > 0 && r.rel < 1);
-      const slips = rows.map((r) => {
-        const fy = FY_START + (FY_END - FY_START) * r.phase;
-        const platformY = r.plateTop + fy * r.plateH;
-        return Math.abs(r.baseY - (platformY - FLOAT * r.bandH));
-      });
-      slips.sort((a, b) => a - b);
-      const max = slips.length === 0 ? NaN : slips[slips.length - 1];
-      const p95 = slips.length === 0 ? NaN : slips[Math.min(slips.length - 1, Math.floor(slips.length * 0.95))];
-      const ok = max <= maxLim && p95 <= p95Lim;
-      console.log(
-        `  ${`${String(w)}x${String(h)}`.padEnd(11)} ${`${String(yaw)}°`.padEnd(6)} ` +
-          `${String(rows.length).padEnd(7)} ${max.toFixed(2).padEnd(9)} ${p95.toFixed(2).padEnd(7)} ` +
-          `${`${String(maxLim)}/${String(p95Lim)}px`.padEnd(10)} ${ok ? "PASS" : "FAIL"}`,
-      );
-      if (!ok)
-        fail(`release ${String(w)}x${String(h)} yaw ${String(yaw)}: max ${max.toFixed(2)} p95 ${p95.toFixed(2)}`);
-    }
-  }
+  /* The release-lock section lived here. It is gone with the release
+     itself: the hero no longer moves with the scroll at all, so there is
+     nothing to keep in sync and nothing to measure. The guarantee that
+     replaced it is stronger and lives in check-curtain.mjs §1 — the hero's
+     layers carry NO transform and the mark's projected base does not move
+     by so much as a pixel at any scroll position, rotated or not. */
 
   /* ----- 4 - ROTATION: silhouette + seating ----- */
   console.log("\n4 - ROTATION  silhouette and seating across the sweep (1440x900)");

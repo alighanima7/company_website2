@@ -1,22 +1,28 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { JSX, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 
-import { BRAND, CONTACT, COPY, DOMAINS, HOME_MAP, STATS } from "../content";
+import { BRAND, CONTACT, COPY, DOMAINS, HERO_SHOWCASE, HOME_MAP, STATS } from "../content";
 import {
   attachCurtain,
+  attachHeroScroll,
   heroBand,
   heroBeginDrag,
   heroDragRotate,
   heroEndDrag,
   HERO_MAX_YAW,
   HERO_ROT_PER_PX,
+  HERO_SHOW,
   heroView,
   resetHeroBand,
 } from "../heroAnchor";
 import { attachHomeScroll } from "../homeScroll";
 import { useLocale } from "../locale";
+import { motionState } from "../motion";
+import { usePhoneLayout, viewport } from "../responsive";
 import { hrefFor } from "../router";
+import { useSceneFailed } from "../three/SceneBoundary";
 import { Counter } from "../ui/Counter";
+import { FleetTour } from "../ui/FleetTour";
 import { initReveals } from "../ui/reveal";
 
 /** Session-scoped, exactly like the showroom's: the rotate gesture is the
@@ -39,11 +45,22 @@ export function HomePage(): JSX.Element {
   const heroPanel = useRef<HTMLDivElement | null>(null);
   const cueRef = useRef<HTMLDivElement | null>(null);
   const bandRef = useRef<HTMLElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const cardRef = useRef<HTMLElement | null>(null);
   const grabRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLElement | null>(null);
   const hideMarkRef = useRef<HTMLDivElement | null>(null);
   const showMarkRef = useRef<HTMLDivElement | null>(null);
   const [hintGone, setHintGone] = useState(hintDismissed);
+  const glFailed = useSceneFailed();
+  const phone = usePhoneLayout();
+
+  /* The showcase runway renders only when something can play it: reduced
+     motion keeps the pre-sequence hero exactly (no runway, no card, no
+     chips — the licences and stats live in the curtain as real text), and
+     a failed GL layer has no emblem to choreograph. Same trackOn contract
+     as the product detail pages. */
+  const showOn = !motionState.reduced && !glFailed;
 
   useEffect(() => {
     const el = root.current;
@@ -51,14 +68,17 @@ export function HomePage(): JSX.Element {
     const end = mapSection.current;
     let detach: (() => void) | undefined;
     if (end !== null) {
-      /* No DOM callback any more: the band's own elements — the headline
-         and the scroll cue — are written by the band's own scroll
-         listener, which is the only thing that knows how far it has gone.
-         Act 2's film starts where the hero ends, not at the document top:
+      /* Act 2's film starts where the hero ends, not at the document top:
          with a document-top origin the map had already flown a third of
          the way in while the hero was still on screen, visible straight
-         through the transparent canvas. */
+         through the transparent canvas. The origin is the TRACK's end —
+         the band plus the showcase runway — so the map holds at 0 for the
+         whole sequence; with no runway rendered (reduced motion, failed
+         GL) the track is exactly the band and this is byte-for-byte the
+         pre-Gate-9 behaviour. */
       detach = attachHomeScroll(end, () => {
+        const track = trackRef.current;
+        if (track !== null) return track.offsetHeight;
         const band = bandRef.current;
         return band === null ? 0 : band.offsetHeight;
       });
@@ -71,16 +91,22 @@ export function HomePage(): JSX.Element {
        home-scroll phase: the plate must be gone exactly when the band is,
        which is what lets Act 2 render on its original opaque background
        with no seam. */
-    const band = bandRef.current;
+    /* Observed element: the TRACK, not the band. The hero — plate, video,
+       emblem, chips — must stay alive through the showcase runway (the
+       band itself scrolls out after its first 100lvh, which is the "copy
+       leaves" beat, not the hero's end); with no runway the track IS the
+       band and this is exactly the old behaviour. The curtain still owns
+       the real teardown. */
+    const observed = trackRef.current ?? bandRef.current;
     let io: IntersectionObserver | undefined;
-    if (band !== null) {
+    if (observed !== null) {
       io = new IntersectionObserver(
         (entries) => {
           const entry = entries[0];
           if (entry === undefined) return;
           heroBand.visible = entry.isIntersecting;
           heroBand.syncVideo?.();
-          // Scopes the chrome treatment: while the band owns the viewport the
+          // Scopes the chrome treatment: while the hero owns the viewport the
           // nav pill and toggles drop their backdrop-filter (a flicker
           // suspect, and a per-video-frame blur) for a solid background that
           // also fixes their contrast over the plate.
@@ -88,7 +114,7 @@ export function HomePage(): JSX.Element {
         },
         { rootMargin: "10% 0px" },
       );
-      io.observe(band);
+      io.observe(observed);
     }
 
     /* Measure where the copy actually ends, so the emblem can be fitted
@@ -138,6 +164,21 @@ export function HomePage(): JSX.Element {
       heroBand.chromeBottom = Math.max(0, Math.min(0.5, chrome / bandH));
       band.style.setProperty("--hero-chrome", `${String(Math.round(chrome))}px`);
 
+      /* Snap the showcase runway to WHOLE pixels. Its lvh height computes
+         fractional on most phone viewports (140lvh on an 844px band is
+         1181.6px), which lands the curtain's document top on a fraction —
+         and a scroll position can only be integral, so the sheet could sit
+         0.6px shy of "covering" at the exact threshold. The lvh inline
+         style stays as the no-JS fallback; this overwrites it with the
+         rounded equivalent, measured off the band's own 100lvh box (NOT
+         innerHeight — the iOS toolbar must not move it). */
+      const runway = band.parentElement?.querySelector<HTMLElement>(".hero-runway") ?? null;
+      if (runway !== null) {
+        const lvh = band.getBoundingClientRect().height / 100;
+        const r = viewport.phoneLayout ? HERO_SHOW.runwayPhone : HERO_SHOW.runwayDesktop;
+        runway.style.height = `${String(Math.round(r * lvh))}px`;
+      }
+
       /* The copy's own bottom, relative to the BAND, measured after the
          chrome has moved it — the emblem is fitted below this, so
          "the headline never overlaps the mark" stays structural. */
@@ -158,8 +199,29 @@ export function HomePage(): JSX.Element {
     let grabFrame = 0;
     let lastBox = "";
     let lastDeg = NaN;
+    let lastCard = -1;
     const placeGrab = (): void => {
       grabFrame = requestAnimationFrame(placeGrab);
+
+      /* The feature card rides the SAME rAF — one loop, not two. The scene
+         publishes `heroBand.cardOpacity` from the damped scrub; this
+         writes OPACITY (and the matching visibility), nothing else: the
+         card never carries a transform, so there is no position for the
+         compositor to disagree with (the Gate 5 rule, and the owner's
+         condition). Guarded on change at 1% steps, so a settled card
+         costs a comparison. */
+      const card = cardRef.current;
+      if (card !== null) {
+        const o = Math.round(heroBand.cardOpacity * 100) / 100;
+        if (o !== lastCard) {
+          lastCard = o;
+          card.style.opacity = String(o);
+          /* Explicit "visible" — an empty string would fall back to the
+             class's `visibility: hidden` (the pre-rAF no-flash state). */
+          card.style.visibility = o <= 0 ? "hidden" : "visible";
+        }
+      }
+
       const el = grabRef.current;
       if (el === null) return;
       const h = heroBand.hit;
@@ -198,6 +260,38 @@ export function HomePage(): JSX.Element {
       window.removeEventListener("resize", measureCopy);
       document.body.removeAttribute("data-hero-band");
       resetHeroBand();
+    };
+  }, []);
+
+  /* ── The showcase scrub ──────────────────────────────────────────
+     A passive listener mapping scroll over the hero track (band +
+     runway) into heroScroll.target; the scene damps and consumes it
+     entirely inside the canvas. Attached only while something can play
+     it — reduced motion and a failed GL layer render no runway, so the
+     page is exactly its pre-sequence self there. */
+  useEffect(() => {
+    const track = trackRef.current;
+    if (track === null || !showOn) return undefined;
+    return attachHeroScroll(track);
+  }, [showOn]);
+
+  /* The cue AND the hint are answered by the first scroll, whichever
+     direction. A passive one-shot listener that adds a class / sets one
+     piece of state — no per-frame write, and nothing that touches the hero.
+
+     The hint goes too because it is only correctly placed at scroll 0: it
+     is fixed just under the mark, so the moment the sheet rises past it the
+     label is floating over the intro copy instead of over the thing it
+     names. Its job — teach the drag on arrival — is done by then. */
+  useEffect(() => {
+    const off = (): void => {
+      cueRef.current?.classList.add("cue-off");
+      hintDismissed = true;
+      setHintGone(true);
+    };
+    window.addEventListener("scroll", off, { passive: true, once: true });
+    return () => {
+      window.removeEventListener("scroll", off);
     };
   }, []);
 
@@ -334,7 +428,13 @@ export function HomePage(): JSX.Element {
           while every other zone of the clip fails without a scrim — so the
           eyebrow, the sub and the CTAs are all in the section below, on the
           themed page at the page's own contrast. */}
-      <section className="home-band" ref={bandRef}>
+      {/* THE HERO TRACK: the band plus the showcase runway. Its height is
+          what both scroll films measure — heroScroll runs 0→1 across it,
+          and Act 2's homeScroll begins at its end. With no runway (reduced
+          motion, failed GL) it is exactly the band, and everything reads
+          as it did before the sequence existed. */}
+      <div className="hero-track" ref={trackRef}>
+        <section className="home-band" ref={bandRef}>
           <div className="band-copy" ref={heroPanel}>
           {/* The two lines are grid ROWS, so nothing visual separates them
               in the DOM: without the explicit space the heading's text
@@ -370,22 +470,62 @@ export function HomePage(): JSX.Element {
             onPointerCancel={onGrabCancel}
             onKeyDown={onGrabKey}
           />
+        </section>
 
-          {/* Same words as the showroom's hint: one gesture, taught once.
-              It needs its own plate — the area under the mark measures
-              p99 luminance 0.4959, where even white text is 1.76:1. */}
-          {!hintGone && <p className="hero-hint">{COPY.showroom.rotateHint[l]}</p>}
+        {/* The showcase runway — pure scroll travel, no content. The h1
+            above scrolls away NATIVELY across the first ~tenth of it (it
+            lives in the band's top sixth), which is the reference's
+            "copy leaves" beat with zero writes of any kind. */}
+        {showOn && (
+          <div
+            className="hero-runway"
+            style={{ height: `${String(phone ? HERO_SHOW.runwayPhone : HERO_SHOW.runwayDesktop)}lvh` }}
+            aria-hidden="true"
+          />
+        )}
+      </div>
 
-          {/* Scroll invitation — parked at the band's foot. */}
-          <div className="scroll-cue" ref={cueRef} aria-hidden="true">
-            <span>{COPY.cue[l]}</span>
-            <span className="mono">SCROLL</span>
-            <span className="cue-line" />
-          </div>
-      </section>
+      {/* The sequence's feature card. FIXED, non-interactive, and written
+          by exactly one property — opacity — from the same rAF that sizes
+          the rotate surface; the scene publishes the value off the damped
+          scrub. aria-hidden: it is a visual flourish whose facts all stand
+          as real text elsewhere (licences + stats + vision in the curtain
+          below); a mid-scroll apparition would only disorient a reader. */}
+      {showOn && (
+        <aside className="hero-card" ref={cardRef} aria-hidden="true">
+          <p className="hero-card-eyebrow mono" dir="ltr">
+            {HERO_SHOWCASE.eyebrow}
+          </p>
+          <p className="hero-card-title">{HERO_SHOWCASE.title[l]}</p>
+          <ul className="hero-card-bullets">
+            {HERO_SHOWCASE.bullets.map((b) => (
+              <li key={b.en}>{b[l]}</li>
+            ))}
+          </ul>
+        </aside>
+      )}
 
       {/* ── The band's other half: everything that needed a scrim is here
              instead, on the themed background at the page's own contrast. */}
+      {/* Same words as the showroom's hint: one gesture, taught once. It
+          needs its own plate — the area under the mark measures p99
+          luminance 0.4959, where even white text is 1.76:1. FIXED for the
+          same reason as the cue below: it labels the fixed emblem, so
+          scrolling it with the band walked it straight over the mark. */}
+      {!hintGone && <p className="hero-hint">{COPY.showroom.rotateHint[l]}</p>}
+
+      {/* Scroll invitation. FIXED, not parked in the band: as a child of
+          the band it scrolled up and landed on top of the fixed emblem —
+          measured 6963px² of overlap. Fixed at the foot of the viewport it
+          cannot reach the mark, and it is dismissed by a one-shot class on
+          the first scroll (see the effect above) rather than by anything
+          per-frame. */}
+      <div className="scroll-cue" ref={cueRef} aria-hidden="true">
+        <span>{COPY.cue[l]}</span>
+        <span className="mono">SCROLL</span>
+        <span className="cue-line" />
+      </div>
+
       {/* THE CURTAIN. An opaque sheet in `main` (z-index 10), which already
           sits above the fixed plate and canvas (both z-index 0), so it
           slides up over the hero on the compositor with no JavaScript in
@@ -418,11 +558,12 @@ export function HomePage(): JSX.Element {
             {l === "ar" ? "اطلب عرض سعر" : "Request a quote"}
           </a>
         </div>
-      </section>
 
-      {/* ── Act 2: Kingdom network + figures (the film's landing) ──────── */}
-      <section className="home-map" ref={mapSection}>
-        <div className="copy-block">
+        {/* Act 2's header, lifted out of `.home-map`. Same copy, same
+            components — it now occupies the part of the sheet that exists
+            only so the hero can be hidden behind it, and introduces the
+            map the visitor is about to scroll into. */}
+        <div className="copy-block map-intro">
           <p className="kicker mono reveal">{HOME_MAP.kicker}</p>
           <h2 className="reveal">{HOME_MAP.h2[l]}</h2>
           <p className="lead reveal">{HOME_MAP.lead[l]}</p>
@@ -433,6 +574,23 @@ export function HomePage(): JSX.Element {
           </div>
         </div>
       </section>
+
+      {/* ── Act 2: Kingdom network + figures (the film's landing) ──────── */}
+      {/* Act 2's STAGE. Its header moved up into the curtain (above): the
+          sheet has to be taller than the viewport so the hero can be swapped
+          out unseen, and that spare height is better spent introducing the
+          map than left blank — measured 543px of empty sheet before any
+          content, which read as a bug. The section keeps its `min-height`,
+          so the film's scroll travel is unchanged. */}
+      <section className="home-map" ref={mapSection} aria-hidden="true" />
+
+      {/* ── Act 3: the connected-bus tour (Gate 12) ──────────────────────
+          Purely additive BELOW Act 2: homeScroll still measures
+          `.home-map`, so the curtain and the map film are untouched. The
+          tour attaches its own store only when it can play (same `showOn`
+          contract as the hero runway); otherwise it renders the static
+          drawing + all eight stops as plain cards. */}
+      <FleetTour live={showOn} />
 
       {/* ── Solution domains + contact ─────────────────────────────────── */}
       <section className="home-tail">

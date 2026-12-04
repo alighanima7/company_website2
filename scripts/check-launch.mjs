@@ -5,7 +5,8 @@
  * The pre-launch search block and the CSP are spread across four files that
  * cannot read each other:
  *
- *   vite.config.ts     PRELAUNCH_NOINDEX -> <meta robots> + robots.txt
+ *   src/launchFlags.ts PRELAUNCH_NOINDEX -> <meta robots> + robots.txt
+ *                      WATERMARKED_DEMO_CLIP, HERO_MEDIA_DEFAULT
  *   public/_headers    Cloudflare Pages (the real host): X-Robots-Tag + CSP
  *   vercel.json        the Vercel phone-test preview: same rules
  *   index.html         the inline theme bootstrap the CSP hash covers
@@ -45,6 +46,14 @@ function ok(msg) {
 function note(msg) {
   notes.push(msg);
   console.log(`  --    ${msg}`);
+}
+/* A state that is ALLOWED but must not go unnoticed. Unlike `note` it is
+   repeated in the summary, because the thing it reports — shipping the
+   watermarked demo clip — is temporary by definition. */
+const warnings = [];
+function warn(msg) {
+  warnings.push(msg);
+  console.log(`  WARN  ${msg}`);
 }
 function read(path) {
   return existsSync(path) ? readFileSync(path, "utf8") : null;
@@ -102,9 +111,14 @@ if (viteCfg === null) {
   fail("vite.config.ts not found");
   process.exit(1);
 }
-const flagMatch = /^const PRELAUNCH_NOINDEX = (true|false);/m.exec(viteCfg);
+/* The flags moved to src/launchFlags.ts — one file for the three switches
+   that have to be flipped together (see section 9). Still parsed as TEXT:
+   a check that imported the value it is checking could be fooled by a
+   build, and this must work on a plain checkout. */
+const launchFlagsSrc = read("src/launchFlags.ts") ?? "";
+const flagMatch = /^export const PRELAUNCH_NOINDEX = (true|false);/m.exec(launchFlagsSrc);
 if (flagMatch === null) {
-  fail("could not find `const PRELAUNCH_NOINDEX = true|false;` in vite.config.ts");
+  fail("could not find `export const PRELAUNCH_NOINDEX = true|false;` in src/launchFlags.ts");
   process.exit(1);
 }
 const noindex = flagMatch[1] === "true";
@@ -117,6 +131,27 @@ else {
   if (originMatch[1].endsWith("/")) fail("SITE_ORIGIN must not end with a trailing slash");
 }
 
+/* ── The CSP hash of an inline script ─────────────────────────────────────
+   A browser hashes the script's TEXT as the HTML parser sees it, and the
+   parser preprocesses its input stream first: every CR becomes LF, and the
+   LF of a CRLF pair is folded into it (HTML Standard, "Preprocessing the
+   input stream"). So on a CRLF checkout the raw bytes hash to a value no
+   browser will ever ask for.
+
+   Hashing the raw bytes is exactly how 41b628f shipped a policy whose hash
+   matched nothing, on any platform, while this check reported `ok` - because
+   it recomputed the same wrong value and agreed with itself. Normalising
+   here makes the result independent of the checkout's line endings, which is
+   the only way the committed hash can be right for everyone.
+
+   The .gitattributes rule keeps index.html LF on disk as well, so raw and
+   normalised agree; this normalisation is what makes that belt-and-braces
+   rather than load-bearing. */
+function cspHash(scriptText) {
+  const asParsed = scriptText.replace(/\r\n?/g, "\n");
+  return `sha256-${createHash("sha256").update(asParsed, "utf8").digest("base64")}`;
+}
+
 /* ── 2. The inline-bootstrap hash the CSP depends on ──────────────────── */
 console.log(`\n[2] CSP hash vs the inline bootstrap in index.html`);
 const indexHtml = read("index.html");
@@ -126,8 +161,18 @@ else {
   const inline = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/.exec(indexHtml);
   if (inline === null) fail("no inline <script> found in index.html");
   else {
-    expectedHash = `sha256-${createHash("sha256").update(inline[1], "utf8").digest("base64")}`;
-    ok(`inline script is ${Buffer.byteLength(inline[1], "utf8")} bytes -> '${expectedHash}'`);
+    expectedHash = cspHash(inline[1]);
+    const normalised = inline[1].replace(/\r\n?/g, "\n");
+    ok(
+      `inline script is ${String(Buffer.byteLength(normalised, "utf8"))} bytes as the parser sees it ` +
+        `-> '${expectedHash}'`,
+    );
+    if (normalised !== inline[1]) {
+      ok(
+        `index.html has CRLF on disk (${String(Buffer.byteLength(inline[1], "utf8"))} raw bytes) - hashed ` +
+          `NORMALISED, which is what the browser does. Do not "refresh" this hash from the raw bytes.`,
+      );
+    }
   }
 }
 
@@ -259,7 +304,7 @@ if (!existsSync("dist")) {
 
     const inlineDist = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/.exec(distHtml);
     if (inlineDist !== null && expectedHash !== null) {
-      const builtHash = `sha256-${createHash("sha256").update(inlineDist[1], "utf8").digest("base64")}`;
+      const builtHash = cspHash(inlineDist[1]);
       if (builtHash === expectedHash) ok("built inline script hashes identically to the source");
       else fail(`the BUILT inline script hash '${builtHash}' differs from the source '${expectedHash}' - something transformed index.html`);
     }
@@ -282,10 +327,16 @@ if (!existsSync("dist")) {
 }
 
 /* ── 7. Hero media: reference vs payload ───────────────────────────────────
-   The watermarked hero clip must never ship. public/media/ is gitignored and
-   HERO_MEDIA defaults to OFF, which (via a literal-false `define`) leaves the
-   committed bundle with no /media/ reference at all. This asserts the two
-   halves agree: every /media/ URL the build emits must have a file behind it. */
+   The hero clip now SHIPS: public/media/ is tracked and HERO_MEDIA defaults
+   to true (src/launchFlags.ts). Whether it is the watermarked demo is
+   section 9's question — this one only checks the two halves agree:
+
+     flag ON  -> every /media/ URL the bundle emits has a file behind it;
+     flag OFF -> the bundle contains no /media/ string at all, because the
+                 literal-false `define` eliminated the branch.
+
+   Either is a valid build. A reference with no payload is not: that build
+   would 404 in production. */
 console.log(`
 [7] hero media  (HERO_MEDIA build switch)`);
 if (!existsSync("dist")) {
@@ -304,21 +355,24 @@ if (!existsSync("dist")) {
   const missing = [...referenced].filter((url) => !existsSync(`dist${url}`));
   const hasPayload = existsSync("dist/media");
 
-  if (referenced.size === 0 && !hasPayload) {
-    ok("no /media/ reference and no dist/media - the deployable HERO_MEDIA=OFF build");
+  if (referenced.size === 0) {
+    /* dist/media is present in EVERY build now, because Vite copies all of
+       public/ wholesale and the clip is tracked. Its presence therefore
+       says nothing; the bundle having no /media/ string is what proves the
+       literal-false `define` eliminated the branch. */
+    ok(
+      hasPayload
+        ? "no /media/ reference in the bundle - a HERO_MEDIA=OFF build (dist/media is just public/ being copied)"
+        : "no /media/ reference and no dist/media - a HERO_MEDIA=OFF build",
+    );
   } else if (missing.length > 0) {
     fail(
       `the build references ${String(missing.length)} hero media file(s) that dist/ does not carry: ` +
-        `${missing.join(", ")}. This build would 404 in production. Either unset HERO_MEDIA ` +
-        `in .env.local and rebuild, or run \`npm run video\` to produce them.`,
-    );
-  } else if (referenced.size > 0) {
-    ok(
-      `all ${String(referenced.size)} referenced hero media file(s) are present ` +
-        `- LOCAL HERO_MEDIA=ON build, do not deploy while the clip is watermarked`,
+        `${missing.join(", ")}. This build would 404 in production. Either build with ` +
+        `\`HERO_MEDIA=0\`, or run \`npm run video\` to produce them.`,
     );
   } else {
-    note("dist/media present but nothing references it - stale output from an earlier HERO_MEDIA=1 build");
+    ok(`all ${String(referenced.size)} referenced hero media file(s) are present (HERO_MEDIA=ON)`);
   }
 }
 
@@ -363,10 +417,133 @@ if (!existsSync("dist/assets")) {
   }
 }
 
+/* ── 9. The watermarked demo clip vs the search block ─────────────────────
+   public/media/ holds a clip with a third-party generator's watermark
+   burned into it. It is tracked and it ships, on purpose, so the site can
+   be shown to the company — and that is only acceptable while the site is
+   blocked from search.
+
+   This section is the gate that keeps those two facts tied together. While
+   the marker is true the build is allowed, with a warning; the moment
+   anyone tries to make the site public with the watermarked clip still in
+   place, the check fails and the build is not shippable. */
+console.log(`
+[9] watermarked demo clip  (WATERMARKED_DEMO_CLIP)`);
+{
+  const flags = read("src/launchFlags.ts") ?? "";
+  const flagOf = (name) => {
+    const m = new RegExp(`export const ${name}\\s*=\\s*(true|false)`).exec(flags);
+    return m === null ? null : m[1] === "true";
+  };
+  const demo = flagOf("WATERMARKED_DEMO_CLIP");
+  const noindexFlag = flagOf("PRELAUNCH_NOINDEX");
+
+  if (demo === null || noindexFlag === null) {
+    fail(
+      "could not read WATERMARKED_DEMO_CLIP / PRELAUNCH_NOINDEX from src/launchFlags.ts\n" +
+        "   Both must be a plain `export const NAME = true|false` on one line:\n" +
+        "   this check parses the file as text so it cannot be fooled by a build.",
+    );
+  } else if (!demo) {
+    ok("marker is false - the shipped clip is not the watermarked demo");
+  } else {
+    /* The four layers that keep the site out of search. Each is checked
+       against its real artefact, not against the flag that is supposed to
+       produce it. */
+    const layers = [
+      ["PRELAUNCH_NOINDEX", noindexFlag],
+      [
+        "robots.txt disallows /",
+        /^\s*Disallow:\s*\/\s*$/m.test(read("dist/robots.txt") ?? ""),
+      ],
+      [
+        "meta robots noindex in dist/index.html",
+        /<meta[^>]+name=["']robots["'][^>]+noindex/i.test(read("dist/index.html") ?? ""),
+      ],
+      [
+        "X-Robots-Tag in public/_headers",
+        /^\s*X-Robots-Tag:\s*noindex/im.test(read("public/_headers") ?? ""),
+      ],
+      [
+        "X-Robots-Tag in vercel.json",
+        /"X-Robots-Tag"\s*:?[\s,]*"?[^"]*"?\s*,?\s*"value"\s*:\s*"noindex/i.test(
+          read("vercel.json") ?? "",
+        ) || /"key"\s*:\s*"X-Robots-Tag"[\s\S]{0,80}?noindex/i.test(read("vercel.json") ?? ""),
+      ],
+    ];
+    const missing = layers.filter(([, present]) => present !== true).map(([name]) => name);
+    const noDist = !existsSync("dist/robots.txt") && !existsSync("dist/index.html");
+
+    if (noDist) {
+      note("no dist/ - build first to check the noindex layers that the build produces");
+    }
+    if (missing.length > 0) {
+      fail(
+        `the WATERMARKED demo clip is shipping but the search block is incomplete.\n` +
+          `   Missing: ${missing.join(", ")}.\n` +
+          `   Either restore every layer, or replace the clip and set\n` +
+          `   WATERMARKED_DEMO_CLIP = false in src/launchFlags.ts (docs/HERO_MEDIA.md).`,
+      );
+    } else {
+      ok("marker is true and all four noindex layers are in place");
+      warn(
+        "THE SHIPPED HERO CLIP IS THE WATERMARKED DEMO.\n" +
+          "   public/media/hero-854.mp4 carries a third-party generator's watermark\n" +
+          "   and is tracked in git on purpose, so the site can be shown internally.\n" +
+          "   The site is held out of search while this is true - and this check will\n" +
+          "   FAIL if anyone tries to launch without replacing it.\n" +
+          "   To replace: docs/HERO_MEDIA.md",
+      );
+    }
+  }
+}
+
+/* ── 10. No committed env file may carry a secret ─────────────────────────
+   The build switches live in src/launchFlags.ts precisely so the repo does
+   not need a tracked `.env`. If one ever appears anyway, it must be public
+   flags only — this fails on anything that looks like a credential. */
+console.log(`
+[10] committed env files`);
+{
+  const tracked = ["/.env", "/.env.production", "/.env.development"]
+    .map((f) => f.slice(1))
+    .filter((f) => existsSync(f));
+  if (tracked.length === 0) {
+    ok("none - the build switches live in src/launchFlags.ts");
+  } else {
+    for (const f of tracked) {
+      const body = read(f) ?? "";
+      if (!/PUBLIC FLAGS ONLY, NO SECRETS/.test(body)) {
+        fail(
+          `${f} exists but does not begin with the required banner.\n` +
+            `   Add: # PUBLIC FLAGS ONLY, NO SECRETS`,
+        );
+      }
+      const suspects = body
+        .split(/\r?\n/)
+        .filter((line) => !line.trim().startsWith("#") && line.includes("="))
+        .filter((line) => /(KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|PRIVATE)/i.test(line.split("=")[0]));
+      if (suspects.length > 0) {
+        fail(
+          `${f} contains ${String(suspects.length)} entr${suspects.length === 1 ? "y" : "ies"} ` +
+            `whose NAME looks like a credential:\n   ${suspects.map((l) => l.split("=")[0].trim()).join(", ")}\n` +
+            `   Committed env files are public flags only.`,
+        );
+      }
+      if (/PUBLIC FLAGS ONLY, NO SECRETS/.test(body) && suspects.length === 0) {
+        ok(`${f} - banner present, no credential-shaped names`);
+      }
+    }
+  }
+}
+
 /* ── Summary ───────────────────────────────────────────────────────────── */
 console.log("\n=== Summary ===");
 if (problems.length === 0) {
   console.log(`  PASS - configuration is consistent (${String(notes.length)} note${notes.length === 1 ? "" : "s"})`);
+  for (const w of warnings) {
+    console.log(`\n  !! WARNING: ${w.split("\n")[0]}`);
+  }
   console.log(noindex
     ? "  Current state: PRE-LAUNCH. Search engines are blocked by all three mechanisms."
     : "  Current state: LAUNCHED. The site is indexable.");

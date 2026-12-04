@@ -4,20 +4,13 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 import * as THREE from "three";
 
-import { FMC130_CALLOUTS, FMC920_CALLOUTS, FMC920NEW_CALLOUTS, GALILEOSKY_CALLOUTS } from "../content";
+import { FMC920_CALLOUTS, GALILEOSKY10_CALLOUTS } from "../content";
 import type { PartCallout } from "../content";
 import { getLocale, useLocale } from "../locale";
 import { dampK, lerp, motionState, phase } from "../motion";
 import { bumpDiag, FLAGS, PERF, timedFrame } from "../perf/probe";
-import { dampProductScroll, productScroll } from "../productScroll";
-import {
-  clearShowroomLabels,
-  markStageLoading,
-  markStageReady,
-  registerShowroomLabels,
-  showroomState,
-} from "../showroom";
-import type { ShowroomLabel } from "../showroom";
+import { dampProductScroll, pairShow, productScroll } from "../productScroll";
+import { markStageLoading, markStageReady, showroomState } from "../showroom";
 import { suspenseFallback } from "../perf/SuspenseProbe";
 import { logEvent, logGlb } from "../perf/timeline";
 import {
@@ -33,38 +26,32 @@ import { useIsMobile, useViewportTier } from "../responsive";
 import { SCENE, useTheme } from "../theme";
 
 /**
- * The FMC teardown pair: Teltonika-style vehicle units whose GLBs ship
- * four REAL part nodes each (3d_model/FMC{130,920} → public/models via
- * scripts/optimize-models.mjs), so this showcase runs a true scroll-driven
- * exploded view — no faked slicing:
- *
- *  · FMC130 — front housing (label plate), sealed back housing, side
- *    connector port, bottom mounting rail. The housings part along the
- *    device's thickness like an opened chassis.
- *  · FMC920 — the sealed unit, its vehicle power harness (the coiled
- *    wiring loop behind it) and the quick-release connector pieces: the
- *    explosion reads as the unit unplugging from its install harness.
+ * THE TEARDOWN PAIR (Gate 10): exactly two products explode — FMC920 and
+ * Galileosky 10 — and both are DUAL-STATE assets (a closed `assembled`
+ * proxy + real authored teardown parts, merged by
+ * scripts/optimize-models.mjs). Nothing else on the site explodes; the
+ * no-teardown devices live in SimpleDevice.
  *
  * One input drives everything: the explode value, 0 assembled → 1 fully
- * exploded. In DETAIL views it is productScroll (the runway scrub),
- * damped here once per frame. In the SHOWROOM it is the controlled
- * `explode` prop (the text toggle), damped locally to the same feel.
- * Part positions are authored-home + offset·phase(t), so returning to 0
- * restores the EXACT original assembly. Reduced motion pins the pose
- * assembled in detail and jumps instantly in the showroom.
+ * exploded. In DETAIL views it is productScroll (the runway scrub) —
+ * damped here once per frame, or read ALREADY-DAMPED when a coordinating
+ * parent (PairStage) damps it once for two synced mounts. In the SHOWROOM
+ * it is the controlled `explode` prop (the text toggle), damped locally
+ * to the same feel. Part positions are authored-home + offset·phase(t),
+ * so returning to 0 restores the EXACT original assembly. Reduced motion
+ * pins the pose assembled in detail and jumps instantly in the showroom.
  *
- * Axis note: both GLBs are authored label-face toward +Z (verified by
- * test renders) — the devices' front/back axis ("Y" in the Blender-style
- * source convention) lands on engine Z after the exporter's Y-up
- * conversion, so the parts separate along Z and a presentation turn
- * swings the spread across the screen as it opens.
+ * FOCUS (the V2 step narration): the pair page can single out one part —
+ * `focusable` mounts clone materials PER MESH, and `focusKey` ghosts every
+ * other part to a low opacity while the narrated one stays full. The
+ * sibling device on that page mounts without focus and simply explodes in
+ * sync.
  */
 
-/** Every device driven by this viewer. The name is historical — it now
- *  carries any product whose GLB ships a real part split, not just the
- *  FMC pair. Products with a single merged mesh use SimpleDevice instead;
- *  this component never fakes a teardown. */
-export type FmcId = "fmc130" | "fmc920" | "fmc920-new" | "galileosky";
+/** The V2 teardown pair — the ONLY products that explode. Everything
+ *  else renders through SimpleDevice; this component never fakes a
+ *  teardown. */
+export type FmcId = "fmc920" | "galileosky10";
 
 /** Engine axis the parts separate along (the devices' front/back). */
 const EXPLODE_AXIS: "x" | "y" | "z" = "z";
@@ -88,7 +75,7 @@ interface FmcPartSpec {
   readonly travel?: number;
   /** Explicit explode travel VECTOR (source units), overriding the axis
    *  formula entirely. Dual-state models use it: their parts return to an
-   *  authored teardown arrangement (fmc920-new's vectors are the exact
+   *  authored teardown arrangement (the FMC920 merge's vectors are the exact
    *  negations of the pipeline's collapse offsets — see the model's entry
    *  in scripts/optimize-models.mjs), not a spread along one axis. */
   readonly offsetVec?: readonly [number, number, number];
@@ -120,7 +107,7 @@ interface FmcConfig {
    *  short cross-fade swaps it for the parts as the teardown opens. */
   readonly assembledKey?: string;
   /** Axis the axis-formula parts separate along (default EXPLODE_AXIS).
-   *  fmc920-new's teardown is authored as a vertical stack — "y". */
+   *  the FMC920 teardown is authored as a vertical stack — "y". */
   readonly explodeAxis?: "x" | "y" | "z";
   readonly callouts: readonly PartCallout[];
   /** Node name (sanitized: lowercase alphanumerics — three.js strips the
@@ -129,94 +116,47 @@ interface FmcConfig {
 }
 
 const CONFIGS: Record<FmcId, FmcConfig> = {
-  fmc130: {
-    // fmc130-lite.glb (512px textures) exists as the aggressive option,
-    // but its label face visibly degrades for only ~12% size — the mesh
-    // itself is simplification-locked (AI seam topology), so textures are
-    // the whole saving. Standard stays live; swap the URL to trade.
-    url: "/models/fmc130.glb",
-    span: 2.55,
-    explodeScale: 1,
-    explodedScale: 0.88,
-    openYaw: -0.6,
-    callouts: FMC130_CALLOUTS,
-    parts: {
-      root1: { callout: "f130-front", labelAt: [-0.8, 1.3, 0.45] },
-      root0refined: { callout: "f130-back", labelAt: [1.5, -1.2, -0.4] },
-      root2: { callout: "f130-port", labelAt: [-1.25, -0.4, 0], travel: 1.6 },
-      root3: { callout: "f130-rail", labelAt: [1.5, -0.6, 0.2], travel: 1.4 },
-    },
-  },
-  // Galileosky: a chunky box (1.58 long × 1.20 tall × 0.68 deep in source
-  // units) whose six nodes are three real things — the housing (root.0,
-  // 72% of the verts), four identical fittings at the corners of the -Z
-  // end face, and one fitting on the +Z end. All six separate; only the
-  // three TYPES carry a chip, so the view never claims four different
-  // parts where there is one part repeated. Parts already lie along Z, so
-  // EXPLODE_AXIS needs no change — only baseYaw, because this export is
-  // thin along X where the FMC pair is thin along Z.
-  galileosky: {
-    url: "/models/galileosky.glb",
-    span: 2.4,
-    // The source depth along Z IS its longest axis here (unlike the FMCs,
-    // where Z is the thin one), so the shared travel formula overshoots
-    // badly without this trim.
-    explodeScale: 0.55,
-    explodedScale: 0.84,
-    openYaw: -0.5,
-    // -90°, chosen by A/B render: it fronts the connector end panel (four
-    // corner fittings + terminal strip). +90° shows the opposite, plain
-    // slab face and reads as a featureless block.
-    baseYaw: -Math.PI / 2,
-    callouts: GALILEOSKY_CALLOUTS,
-    // labelAt is a LOCAL-space offset applied before the group's baseYaw,
-    // so local -Z lands on screen-right and +Z on screen-left. Values are
-    // tuned by render (as the FMC pairs' are) rather than derived — the
-    // chip anchor and the part's drawn position do not share a frame.
-    parts: {
-      root0: { callout: "gsky-housing", labelAt: [0, 1.7, 0] },
-      // One chip for the four — the other three travel unnarrated.
-      root1: { callout: "gsky-fitting", labelAt: [0, 0.9, -4.0], travel: 1.25 },
-      root2: { travel: 1.25 },
-      root3: { travel: 1.25 },
-      root4: { travel: 1.25 },
-      root5: { callout: "gsky-connector", labelAt: [0, -1.1, 1.6], travel: 1.4 },
-    },
-  },
+  // FMC920 — the dual-state asset (Gate 10 promoted it over the deleted
+  // original): `assembled` is the closed unit the resting view shows;
+  // root0/1/2 are the real teardown layers (front housing / circuit board /
+  // back tray + harness), parked by the pipeline at their registered
+  // positions INSIDE the unit. Each offsetVec is the exact negation of that
+  // collapse offset, so full explode reproduces the artist's authored stack
+  // byte-for-byte (verified by render).
   fmc920: {
     url: "/models/fmc920.glb",
     span: 2.2,
-    explodeScale: 0.33,
-    explodedScale: 0.86,
-    openYaw: -0.48,
+    explodeScale: 1, // unused: every part carries an explicit offsetVec
+    explodedScale: 0.9,
+    openYaw: -0.5,
+    assembledKey: "assembled",
+    explodeAxis: "y",
     callouts: FMC920_CALLOUTS,
     parts: {
-      root0: { callout: "f920-unit", labelAt: [-0.3, 1.05, 0.35], travel: 0.8 },
-      root1: { callout: "f920-harness", labelAt: [1.35, -0.85, -0.4], travel: 1.7 },
-      root2: { callout: "f920-plug", labelAt: [-1.6, 0.05, 0.1], travel: 0.45 },
-      root3: { travel: 0.45 },
+      root0: { callout: "f920-board", labelAt: [1.4, 0, 0.2], offsetVec: [-0.513, 0.583, 0.103] },
+      root1: { callout: "f920-front", labelAt: [-0.3, 1.1, 0.3], offsetVec: [-0.32, 0.998, -0.064] },
+      root2: { callout: "f920-back", labelAt: [-1.3, -0.9, 0.1], offsetVec: [-0.013, 0.02, 0.03] },
     },
   },
-  // FMC920 (redesigned) — the first DUAL-STATE model: `assembled` is the
-  // closed unit the resting view shows; root0/1/2 are the real teardown
-  // layers (front housing / circuit board / back tray + harness), parked by
-  // the pipeline at their registered positions INSIDE the unit. Each
-  // offsetVec is the exact negation of that collapse offset, so full
-  // explode reproduces the artist's authored stack byte-for-byte (verified
-  // by render). Values below marked [tune] carry step-3 starting guesses.
-  "fmc920-new": {
-    url: "/models/fmc920-new.glb",
-    span: 2.2, // [tune] framed on the assembled proxy; matches fmc920's footprint
+  // Galileosky 10 — Gate 10's NEW dual-state asset: assembled `model`
+  // proxy + a four-part teardown authored as an opened vertical stack
+  // (base tray, mid deck, two top layers). offsetVec values are the exact
+  // negations of the pipeline's collapse offsets; values marked [tune]
+  // carry render-pass starting guesses.
+  galileosky10: {
+    url: "/models/galileosky10.glb",
+    span: 2.3, // [tune] framed on the assembled proxy
     explodeScale: 1, // unused: every part carries an explicit offsetVec
-    explodedScale: 0.9, // [tune] the vertical stack reads small at 0.8
+    explodedScale: 0.78, // [tune] the vertical stack reads tall
     openYaw: -0.5, // [tune]
     assembledKey: "assembled",
     explodeAxis: "y",
-    callouts: FMC920NEW_CALLOUTS,
+    callouts: GALILEOSKY10_CALLOUTS,
     parts: {
-      root0: { callout: "f920n-board", labelAt: [1.4, 0, 0.2], offsetVec: [-0.513, 0.583, 0.103] },
-      root1: { callout: "f920n-front", labelAt: [-0.3, 1.1, 0.3], offsetVec: [-0.32, 0.998, -0.064] },
-      root2: { callout: "f920n-back", labelAt: [-1.3, -0.9, 0.1], offsetVec: [-0.013, 0.02, 0.03] },
+      root0: { callout: "gsky10-base", labelAt: [1.5, -0.4, 0.3], offsetVec: [0, 0, 0] },
+      root1: { callout: "gsky10-mid", labelAt: [-1.5, 0.3, 0.3], offsetVec: [0, 0.3, 0] },
+      root2: { callout: "gsky10-top", labelAt: [1.4, 1.2, 0.3], offsetVec: [0, 0.8, 0] },
+      root3: { offsetVec: [0, 0.78, 0] }, // second top piece — travels unnarrated
     },
   },
 };
@@ -341,22 +281,42 @@ interface FmcDeviceProps {
    *  the rig — the disc projects as a hard diagonal beam across the
    *  model; the rig renders its own camera-facing halo instead. */
   readonly stageGlow?: boolean;
+  /** The runway scrub has ALREADY been damped this frame by a coordinating
+   *  parent (PairStage damps once for two synced mounts) — read
+   *  productScroll.current instead of damping again. */
+  readonly externallyDamped?: boolean;
+  /** V2 step focus: mount with PER-MESH material clones so one part can
+   *  be singled out. The narrated key itself is read PER FRAME from
+   *  `pairShow.focus` (src/productScroll.ts) — the step card writes that
+   *  store on band crossings, and no re-render is involved. */
+  readonly focusable?: boolean;
 }
 
 /** Suspense shell: the GLB decodes off the critical path — the stage's
  *  lights and the page DOM never wait on it. */
+/** Opacity every non-narrated part drops to while a focusKey is set. */
+const FOCUS_GHOST = 0.22;
+
 export function FmcDevice({
   id,
   showChips = true,
   explode,
   stageGlow = true,
+  externallyDamped = false,
+  focusable = false,
 }: FmcDeviceProps): JSX.Element {
   const mode = useTheme();
   const glow = SCENE[mode].stageGlow;
   return (
     <Suspense fallback={suspenseFallback(`fmc:${id}`)}>
       {stageGlow && glow !== null && <StageGlow color={glow} />}
-      <FmcModel id={id} showChips={showChips} {...(explode !== undefined ? { explode } : {})} />
+      <FmcModel
+        id={id}
+        showChips={showChips}
+        externallyDamped={externallyDamped}
+        focusable={focusable}
+        {...(explode !== undefined ? { explode } : {})}
+      />
     </Suspense>
   );
 }
@@ -365,10 +325,14 @@ function FmcModel({
   id,
   showChips,
   explode: explodeProp,
+  externallyDamped,
+  focusable,
 }: {
   id: FmcId;
   showChips: boolean;
   explode?: number;
+  externallyDamped: boolean;
+  focusable: boolean;
 }): JSX.Element {
   const cfg = CONFIGS[id];
   const group = useRef<THREE.Group>(null);
@@ -546,38 +510,6 @@ function FmcModel({
     return { list, assembled: assembledNode, axis };
   }, [scene, cfg, norm]);
 
-  // Showroom label registry (controlled mode only): DATA-DRIVEN anchors —
-  // each narrated part's own geometry bbox center in PART-LOCAL space, so
-  // the rig's projector can track the explode offset and the user's
-  // rotation every frame via localToWorld. No hand-tuned coordinates:
-  // replacing a GLB re-derives everything from the new meshes.
-  useEffect(() => {
-    if (explodeProp === undefined) return undefined;
-    const regs: ShowroomLabel[] = [];
-    for (const part of parts) {
-      if (part.chip === undefined) continue; // only narrated parts
-      const mesh = part.node as THREE.Mesh;
-      if (mesh.geometry.boundingBox === null) mesh.geometry.computeBoundingBox();
-      const bb = mesh.geometry.boundingBox;
-      if (bb === null) continue;
-      regs.push({
-        id: part.chip.callout.id,
-        tag: part.chip.callout.tag,
-        desc: part.chip.callout.desc,
-        node: part.node,
-        center: bb.getCenter(new THREE.Vector3()),
-        halfExtents: bb.getSize(new THREE.Vector3()).multiplyScalar(0.5),
-        sign: part.offset >= 0 ? 1 : -1,
-        els: { root: null, line: null, text: null },
-        fade: 0,
-      });
-    }
-    registerShowroomLabels(regs);
-    return () => {
-      clearShowroomLabels();
-    };
-  }, [parts, explodeProp !== undefined]);
-
   // Every mesh casts onto the daylight shadow catcher AND self-receives
   // the key light — normalBias at the light kills acne.
   useEffect(() => {
@@ -603,29 +535,48 @@ function FmcModel({
     return map;
   }, [scene]);
 
+  /* Themed clones, keyed BY MESH. Outside focus mode meshes that share a
+     source material share one clone (byte-identical to the old per-material
+     map); `focusable` mounts clone per mesh instead, so the V2 narration
+     can ghost one part without dimming its material-sharing siblings. */
   const themed = useMemo(() => {
     const P = SCENE[mode];
-    const clones = new Map<THREE.Material, THREE.Material>();
-    originals.forEach((source) => {
-      if (clones.has(source)) return;
-      const clone = source.clone();
-      if (clone instanceof THREE.MeshStandardMaterial) clone.color.set(P.deviceTint);
-      clones.set(source, clone);
+    const shared = new Map<THREE.Material, THREE.Material>();
+    const byMesh = new Map<THREE.Mesh, THREE.Material>();
+    originals.forEach((source, mesh) => {
+      let clone: THREE.Material | undefined = focusable ? undefined : shared.get(source);
+      if (clone === undefined) {
+        clone = source.clone();
+        if (clone instanceof THREE.MeshStandardMaterial) clone.color.set(P.deviceTint);
+        /* TRANSPARENT FOR LIFE, not toggled mid-teardown.
+           `transparent` is part of three's program cache key, so flipping
+           it as the cross-fade opens and closes asks the renderer for a
+           DIFFERENT program — and the first time each variant is needed it
+           LINKS, mid-scroll, which is exactly the stall this project
+           spent Gate 6 removing (measured here: 250ms of
+           getProgramParameter inside one fling into §4).
+           HeroLogo3D made the same call for the same reason. The cost is
+           transparency sorting on these meshes at rest; the benefit is
+           that no program is ever linked while the page is moving. */
+        clone.transparent = true;
+        if (!focusable) shared.set(source, clone);
+      }
+      byMesh.set(mesh, clone);
     });
-    return clones;
-  }, [originals, mode]);
+    return byMesh;
+  }, [originals, mode, focusable]);
 
   useEffect(() => {
-    originals.forEach((source, mesh) => {
-      const clone = themed.get(source);
-      if (clone !== undefined) mesh.material = clone;
+    const unique = new Set(themed.values());
+    themed.forEach((clone, mesh) => {
+      mesh.material = clone;
     });
     return () => {
-      themed.forEach((clone) => {
+      unique.forEach((clone) => {
         clone.dispose();
       });
     };
-  }, [originals, themed]);
+  }, [themed]);
 
   /* Dual-state only: the themed clones split into the assembled proxy's
      materials and the parts' (disjoint by construction — the two states
@@ -639,13 +590,11 @@ function FmcModel({
     });
     const assembledMats = new Set<THREE.Material>();
     const partMats = new Set<THREE.Material>();
-    originals.forEach((source, mesh) => {
-      const clone = themed.get(source);
-      if (clone === undefined) return;
+    themed.forEach((clone, mesh) => {
       (under.has(mesh) ? assembledMats : partMats).add(clone);
     });
     return { assembled: [...assembledMats], parts: [...partMats] };
-  }, [assembled, originals, themed]);
+  }, [assembled, themed]);
 
   /* ── Cache registration, NOT teardown ────────────────────────────────
      The GLB's geometries, source materials and textures belong to the CACHE
@@ -688,9 +637,10 @@ function FmcModel({
       if (reduced) expCurrent.current = explodeProp;
       else expCurrent.current += (explodeProp - expCurrent.current) * dampK(0.0008, dt);
       explode = expCurrent.current;
-      // The rig's label projector gates its fades on the value the parts
-      // ACTUALLY moved by this frame.
-      showroomState.explodeCurrent = explode;
+    } else if (externallyDamped) {
+      // A coordinating parent (PairStage) damped the scrub once this frame
+      // for every synced mount — damping again here would double-step it.
+      explode = reduced ? 0 : productScroll.current;
     } else {
       explode = reduced ? 0 : dampProductScroll(dt);
     }
@@ -720,16 +670,28 @@ function FmcModel({
     // arrives here with a jumped `explode`, making this an instant swap.
     if (assembled !== null && fadeMats !== null) {
       const openK = phase(explode, 0.04, 0.3);
-      const blending = openK > 0.002 && openK < 0.998;
       assembled.visible = openK < 0.998;
       for (const p of parts) p.node.visible = openK > 0.002;
-      for (const m of fadeMats.assembled) {
-        m.opacity = 1 - openK;
-        m.transparent = blending;
-      }
-      for (const m of fadeMats.parts) {
-        m.opacity = openK;
-        m.transparent = blending;
+      // Opacity only — `transparent` is set once at clone time (above).
+      for (const m of fadeMats.assembled) m.opacity = 1 - openK;
+      for (const m of fadeMats.parts) m.opacity = openK;
+
+      /* V2 step focus: the narrated part stays full, the rest ghost. Only
+         focusable mounts have per-mesh clones, so this can never dim a
+         material-sharing sibling; the ghost multiplies the dual-state
+         opacity so closing the device still fades everything together. */
+      /* Ghost only when THIS device owns the current narration step: §4
+         walks fmc920's layers and then galileosky10's, and the device that
+         is not being narrated must stand open rather than dim. */
+      if (focusable && (pairShow.owner === null || pairShow.owner === id)) {
+        const key = pairShow.focus;
+        if (key !== null) {
+          for (const p of parts) {
+            const m = themed.get(p.node as THREE.Mesh);
+            if (m === undefined) continue;
+            if (partKey(p.node.name) !== key) m.opacity = openK * FOCUS_GHOST;
+          }
+        }
       }
     }
 

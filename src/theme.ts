@@ -167,6 +167,16 @@ export interface ScenePalette {
    *  emissive windows (formerly hardcoded in CityScape3D). */
   readonly cityGlassA: string;
   readonly cityGlassB: string;
+  /** Act 3 bus wireframe (Gate 12). 1px LineBasicMaterial lines — no
+   *  bloom dependency: light runs DEEP inks so a hairline holds its
+   *  contrast on paper by colour alone (ratios measured on the frames,
+   *  see scripts/check-fleet.mjs). */
+  readonly fleetLine: string;
+  readonly fleetLineOpacity: number;
+  /** The narrated part (device + ring + leader). */
+  readonly fleetAccent: string;
+  readonly fleetGrid: string;
+  readonly fleetGridOpacity: number;
 }
 
 export const SCENE: Record<ThemeMode, ScenePalette> = {
@@ -243,6 +253,14 @@ export const SCENE: Record<ThemeMode, ScenePalette> = {
     stageGlow: null,
     cityGlassA: "#0a3a22",
     cityGlassB: "#0e3e4d",
+    // Deep teal body (#0C3845, the --heading ink) and a deepened palm
+    // green for the narrated part — #198948 itself is too light for a
+    // 1px line on paper.
+    fleetLine: "#0C3845",
+    fleetLineOpacity: 1,
+    fleetAccent: "#0B5E31",
+    fleetGrid: "#19586A",
+    fleetGridOpacity: 0.3,
   },
   dark: {
     // Teal night (60-30-10): #0B1619 canvas and fog, #16333C-family teal
@@ -316,5 +334,10 @@ export const SCENE: Record<ThemeMode, ScenePalette> = {
     stageGlow: "#1E4450",
     cityGlassA: "#0a3a22",
     cityGlassB: "#0e3e4d",
+    fleetLine: "#5FB7C4",
+    fleetLineOpacity: 0.8,
+    fleetAccent: "#3fd97f",
+    fleetGrid: "#1e4450",
+    fleetGridOpacity: 0.9,
   },
 };

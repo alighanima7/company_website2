@@ -654,9 +654,13 @@ function sampleDom(): void {
     }
   }
 
-  // DOM poster (the showroom's cross-fade). The IN-CANVAS poster plane is a
-  // scene object, so its opacity arrives on the `scene shape` line instead.
-  const poster = document.querySelector(".sr-poster");
+  // DOM poster. The showroom's cross-fading <img> went with the showroom
+  // (Gate 11) — the products page renders its posters only in the flat
+  // (reduced-motion / no-WebGL) path, which stages no canvas at all. The
+  // IN-CANVAS poster plane is a scene object, so its opacity arrives on
+  // the `scene shape` line instead. Kept as a lookup so a future poster
+  // layer reports here without re-plumbing the overlay.
+  const poster = document.querySelector(".pp-flat-poster");
   const posterOpacity =
     poster === null ? "-" : Number(getComputedStyle(poster).opacity).toFixed(2);
 

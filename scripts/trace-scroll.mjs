@@ -23,6 +23,21 @@ import puppeteer from "puppeteer-core";
 const CWD = process.cwd();
 const LABEL = process.argv[2] ?? "current";
 const DIST = process.argv[3] ?? "dist";
+/** Optional route hash (Gate 10: trace the product runways too). */
+const HASH = process.argv[4] ?? "#/";
+/** Optional start offset in px (Gate 11): a fling from the very top never
+ *  reaches a section boundary, and a section ENTRY — where a new scene
+ *  mounts mid-scroll — is exactly the moment a shader link would hurt.
+ *  Start the gesture just before one to measure it. */
+const START = Number(process.argv[5] ?? "0");
+/** Where the gesture grabs, as a fraction of the width (default: centre).
+ *  `Input.synthesizeScrollGesture` with a MOUSE source is delivered as a
+ *  pointer drag, so a point over a drag surface (the products page's
+ *  `.stage-grab`, which rotates the model) is consumed and the page does
+ *  not move — measured 0px, while a real wheel at the same point scrolls
+ *  900px. Aim the gesture away from such a surface to measure scrolling
+ *  rather than dragging. */
+const GX = Number(process.argv[6] ?? "0.5");
 const PORT = 4751;
 const OUT = `${CWD}/build/hero-curtain`;
 const TRACE = `${OUT}/cputrace-${LABEL}.json`;
@@ -100,14 +115,28 @@ async function run(w, h, coarse, label) {
     isMobile: coarse,
     hasTouch: coarse,
   });
-  await page.goto(`http://localhost:${String(PORT)}/#/`, { waitUntil: "domcontentloaded" });
+  await page.goto(`http://localhost:${String(PORT)}/${HASH}`, { waitUntil: "domcontentloaded" });
   await page.evaluate(
     "localStorage.setItem('nns.locale.v2','ar');localStorage.setItem('nns.theme.v2','dark');",
   );
   await page.reload({ waitUntil: "domcontentloaded" });
   await wait(5500);
-  await page.evaluate("window.scrollTo(0, 0)");
-  await wait(600);
+  /* Settle, THEN seek. The page can still be growing at 5.5s (models
+     resolving, fonts landing), and a `scrollTo` issued against a document
+     that is still short gets CLAMPED — measured: asking for 5400 landed at
+     5330, the max at that instant, and the fling then had nowhere to go.
+     Wait until the height stops changing before seeking. */
+  await page.evaluate(`(async () => {
+    let last = -1;
+    for (let i = 0; i < 40; i += 1) {
+      const h = document.documentElement.scrollHeight;
+      if (h === last) break;
+      last = h;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+  })()`);
+  await page.evaluate(`window.scrollTo(0, ${String(START)})`);
+  await wait(900);
 
   const client = await page.createCDPSession();
   await page.tracing.start({
@@ -121,9 +150,15 @@ async function run(w, h, coarse, label) {
   });
 
   const y0 = await page.evaluate("Math.round(window.scrollY)");
+  /* Print the URL that is actually loaded. A trace of the wrong page looks
+     exactly like a trace of the right one — and Git Bash rewrites a bare
+     `#/path` argument into a Windows path (`#C:/Program Files/Git/...`),
+     which silently sent every product-page trace to HOME instead. Run
+     these with MSYS_NO_PATHCONV=1, and read this line to be sure. */
+  const href = await page.evaluate("location.href");
   if (coarse) {
     const t = page.touchscreen;
-    const cx = Math.round(w / 2);
+    const cx = Math.round(w * GX);
     let cy = Math.round(h * 0.82);
     await t.touchStart(cx, cy);
     for (let i = 1; i <= 16; i += 1) {
@@ -133,7 +168,7 @@ async function run(w, h, coarse, label) {
     await t.touchEnd();
   } else {
     await client.send("Input.synthesizeScrollGesture", {
-      x: Math.round(w / 2),
+      x: Math.round(w * GX),
       y: Math.round(h / 2),
       xDistance: 0,
       yDistance: -Math.round(h * 1.6),
@@ -203,7 +238,7 @@ async function run(w, h, coarse, label) {
     byFn.set(name, (byFn.get(name) ?? 0) + ms);
   }
 
-  console.log(`\n  ${label}   scrolled ${String(y1 - y0)} px   DrawFrames ${String(frames)}   dropped ${String(dropped)}`);
+  console.log(`\n  ${label}   scrolled ${String(y1 - y0)} px (y ${String(y0)} -> ${String(y1)})   DrawFrames ${String(frames)}   dropped ${String(dropped)}`);
   if (Math.abs(y1 - y0) < 50) console.log("    !! the gesture did not move the page - this row proves nothing");
 
   const order = ["Script", "Style recalc", "Layout", "Paint", "Composite", "Raster", "GPU"];

@@ -145,7 +145,15 @@ try {
   // source of truth; this script never hardcodes ids.
   await page.goto(`${BASE}/?poster=__list&theme=light`, { waitUntil: "domcontentloaded" });
   await page.waitForFunction("Array.isArray(window.__posterIds)", { timeout: 30000 });
-  const ids = await page.evaluate("window.__posterIds");
+  const all = await page.evaluate("window.__posterIds");
+  // Optional filter (`npm run posters -- fmc920 galileosky10`): bake only
+  // the named products, so replacing one model never rewrites the other
+  // posters' bytes. No argument = everything, exactly as before.
+  const only = process.argv.slice(2).filter((a) => !a.startsWith("-"));
+  const ids = only.length === 0 ? all : all.filter((id) => only.includes(id));
+  if (only.length > 0 && ids.length === 0) {
+    throw new Error(`no visible product matches [${only.join(", ")}] — visible: ${all.join(", ")}`);
+  }
 
   await mkdir(OUT_DIR, { recursive: true });
   console.log(`Baking ${ids.length} products × 2 themes → public/posters/`);

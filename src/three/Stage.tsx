@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 
 import { COPY, isVisibleProductId } from "../content";
+import { dampFleet, fleetTour } from "../fleetTour";
 import { dampHomeScroll } from "../homeScroll";
 import { getLocale, useLocale } from "../locale";
 import { dampK, lerp, motionState, phase } from "../motion";
@@ -14,23 +15,26 @@ import { heroBand } from "../heroAnchor";
 import { logEvent, wrapRendererCalls } from "../perf/timeline";
 import { POSTER } from "../poster/flag";
 import { useProduct } from "../productState";
+import { useSectionStage } from "../productSections";
 import {
   useIsCoarse,
   useIsMobile,
-  usePhoneLayout,
   useViewportTier,
   viewport,
 } from "../responsive";
 import type { ViewportTier } from "../responsive";
-import { getRoute, routeHas3D, useProductParam, useRoute } from "../router";
+import { getRoute, routeHas3D, useRoute } from "../router";
 import type { Route } from "../router";
-import { showroomState, useShowroomExplode } from "../showroom";
+import { showroomState } from "../showroom";
 import { notifyContextRestored, useGlGeneration } from "./glRecovery";
 import { getTheme, SCENE, useTheme } from "../theme";
 import { CityScape3D } from "./CityScape3D";
 import { Collar3D } from "./Collar3D";
+import { fleetCameraPose } from "./fleetGeometry";
+import { FleetVehicle3D } from "./FleetVehicle3D";
 import { FmcDevice } from "./FmcDevice";
 import { KsaMap3D } from "./KsaMap3D";
+import { PairStage } from "./PairStage";
 import { evictHeroLogo, HeroLogo3D } from "./HeroLogo3D";
 import { ShowroomRig } from "./ShowroomRig";
 import { SimpleDevice } from "./SimpleDevice";
@@ -121,6 +125,8 @@ const POS = new THREE.Vector3(0, 0.55, 7.6);
 const LOOK = new THREE.Vector3(0, 0.3, 0);
 const TPOS = new THREE.Vector3();
 const TLOOK = new THREE.Vector3();
+const F_POS = new THREE.Vector3();
+const F_LOOK = new THREE.Vector3();
 
 function CameraRig(): null {
   const camera = useThree((s) => s.camera);
@@ -156,6 +162,17 @@ function CameraRig(): null {
       const hp = dampHomeScroll(dt);
       TPOS.z -= 3.2 * phase(hp, 0.3, 0.85);
       TLOOK.y = lerp(pose.look[1], -0.12, phase(hp, 0.55, 0.92));
+      // Act 3 (Gate 12): blend from Act 2's settled pose onto the bus
+      // tour's per-stop pose by the damped entry weight. Additive to the
+      // branch above — while the tour is detached or not yet entered the
+      // weight is exactly 0 and Act 2's camera is byte-for-byte unchanged.
+      // Authored for RTL like every pose; the mirror below applies.
+      const fw = dampFleet(dt);
+      if (fw > 0) {
+        fleetCameraPose(fleetTour.stopC, viewport.isMobile, F_POS, F_LOOK);
+        TPOS.lerp(F_POS, fw);
+        TLOOK.lerp(F_LOOK, fw);
+      }
     }
 
     // The compositions are authored for RTL (panels inline-start = right).
@@ -417,22 +434,18 @@ function ParkedFrames({ parked }: { parked: boolean }): null {
 function RouteScene(): JSX.Element | null {
   const route = useRoute();
   const product = useProduct();
-  // A product segment in the URL means detail mode; null means showroom.
-  const inDetail = useProductParam() !== null;
-  const explodeOn = useShowroomExplode();
-  // The phone detail page gets the same interaction rig as the showroom:
-  // one-finger rotate, gentle sway, damped return. Desktop detail keeps
-  // its untouched scroll-only presentation.
-  // Called unconditionally: Stage is persistent across routes, so a
-  // short-circuited hook would change the hook count on navigation.
-  const phoneLayout = usePhoneLayout();
-  const phoneDetail = inDetail && phoneLayout;
+  /* WHAT THE PAGE IS STAGING (Gate 11). `#/products` is one long page: a
+     section's slice says which product is on the canvas and in which
+     treatment. `mode` is null between 3D sections (the intro and the
+     closing CTA), and the canvas parks there. */
+  const mode = useSectionStage();
 
   if (route === "home") {
     return (
       <>
         <HeroLogo3D />
         <KsaMap3D />
+        <FleetVehicle3D />
       </>
     );
   }
@@ -440,39 +453,30 @@ function RouteScene(): JSX.Element | null {
     // A hidden product's scene must never mount, even if some stale state
     // still names it. The router already refuses its URL; this is the
     // second gate, on the canvas side.
-    if (!isVisibleProductId(product)) return null;
-    // Key in SHOWROOM mode: each selection remounts its scene, so the
-    // entrance plays per product and the poster/ready cycle restarts.
-    // Detail keeps today's unkeyed behavior exactly.
-    const key = inDetail ? undefined : product;
+    if (mode === null || !isVisibleProductId(product)) return null;
+
     let scene: JSX.Element;
-    if (product === "collar") scene = <Collar3D key={key} />;
-    else if (product === "city") scene = <CityScape3D key={key} />;
-    else if (product === "galileosky10")
-      scene = <SimpleDevice key={key} id={product} stageGlow={inDetail} />;
-    else if (
-      product === "fmc130" ||
-      product === "fmc920" ||
-      product === "fmc920-new" ||
-      product === "galileosky"
-    ) {
-      // Detail: chips + in-scene glow, explode from the runway scrub.
-      // Showroom: no chips (the rig's borderless label system narrates),
-      // no in-scene glow (the rig's camera-facing halo replaces it), and
-      // the explode target follows the text toggle.
-      scene = inDetail ? (
-        <FmcDevice id={product} showChips />
-      ) : (
-        <FmcDevice
-          key={key}
-          id={product}
-          showChips={false}
-          stageGlow={false}
-          explode={explodeOn ? 1 : 0}
-        />
-      );
-    } else scene = <Tracker key={key} />;
-    return inDetail && !phoneDetail ? scene : <ShowroomRig>{scene}</ShowroomRig>;
+    if (mode === "pair" && (product === "fmc920" || product === "galileosky10")) {
+      /* §4 — the V2 teardown. Desktop stages BOTH devices on one scrub;
+         phones mount only this one and show the sibling as its poster
+         (PairStage decides from the layout). */
+      scene = <PairStage own={product} />;
+    } else if (product === "collar") scene = <Collar3D key={product} />;
+    else if (product === "city") scene = <CityScape3D key={product} />;
+    else if (product === "tracker") scene = <Tracker key={product} />;
+    else if (product === "fmc920" || product === "galileosky10") {
+      // The pair's devices outside §4 (never staged today, but the type
+      // allows it): the plain dual-state viewer, closed.
+      scene = <FmcDevice key={product} id={product} showChips={false} explode={0} />;
+    } else {
+      // §3 — fmc130 | galileosky: the scrub TURNS them; nothing explodes.
+      scene = <SimpleDevice key={product} id={product} stageGlow />;
+    }
+
+    /* The rig owns the user's drag on every stage band (and the stage
+       halo/floor ring) — the same wrap the showroom and the phone detail
+       pages used. PairStage brings its own coordinator inside it. */
+    return <ShowroomRig>{scene}</ShowroomRig>;
   }
   return null;
 }
@@ -485,9 +489,16 @@ export function Stage(): JSX.Element {
   const [glLost, setGlLost] = useState(false);
 
   /* Routes with no scene park the loop (see ParkedFrames). ?frameloop=demand
-     still wins for the harness, which drives frames by hand. */
+     still wins for the harness, which drives frames by hand.
+
+     On the products page the park is per SECTION, not per route: the intro
+     and the closing CTA stage nothing, so the loop stops there too rather
+     than spinning an empty scene behind an opaque sheet. Those sheets are
+     what make the park invisible — the canvas is covered at exactly the
+     moments it stops drawing. */
   const route = useRoute();
-  const parked = !routeHas3D(route);
+  const staging = useSectionStage() !== null;
+  const parked = !routeHas3D(route) || (route === "products" && !staging);
   const frameloop: "always" | "demand" = FLAGS.demand || parked ? "demand" : "always";
 
   /* The render loop parking on a route with nothing staged is the one

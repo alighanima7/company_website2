@@ -298,7 +298,7 @@ if (only.length === 0) {
 }
 
 console.log(
-  `\nReminder: ${OUT_DIR}/ is gitignored while the source carries a third-party\n` +
-    `generator watermark, and the hero media path is behind HERO_MEDIA in\n` +
-    `.env.local (default OFF). See "Production safety" in README.md.`,
+  `\nReminder: ${OUT_DIR}/ is TRACKED in git - the WATERMARKED demo clip ships\n` +
+    `on purpose so the site can be shown internally, and HERO_MEDIA defaults to\n` +
+    `ON in src/launchFlags.ts. Read docs/HERO_MEDIA.md before replacing it.`,
 );

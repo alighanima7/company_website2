@@ -6,6 +6,7 @@ import * as THREE from "three";
 import type { Line2, LineSegments2 } from "three-stdlib";
 
 import { CITIES, KSA_OUTLINE } from "../content";
+import { fleetTour } from "../fleetTour";
 import { homeScroll } from "../homeScroll";
 import { useLocale } from "../locale";
 import { clamp01, lerp, motionState, phase } from "../motion";
@@ -314,12 +315,22 @@ function KsaMapScene(): JSX.Element {
     // from the deep, opaque well before docking. Reduced motion skips
     // the travel and shows the final composition outright. Ignition and
     // linking keep their original windows and trail the arrival.
-    const reveal = reduced ? 1 : phase(p, MAP_REVEAL_START, MAP_REVEAL_END);
+    // Act 3 (Gate 12): as the bus tour enters, the Kingdom recedes into
+    // the deep along its own reveal path — the Act 1 travel in reverse —
+    // and is hidden outright once gone. `mapKeep` is exactly 1 whenever
+    // the tour is detached (reduced motion, failed GL, other routes) or
+    // not yet entered, so Acts 1–2 are unchanged.
+    const keep = fleetTour.mapKeep;
+    const reveal = (reduced ? 1 : phase(p, MAP_REVEAL_START, MAP_REVEAL_END)) * keep;
     const fadeIn = phase(reveal, 0, 0.6);
     const ignite = phase(p, 0.6, 0.95);
-    const link = phase(p, 0.66, 0.98);
+    const link = phase(p, 0.66, 0.98) * keep;
 
-    const live = p > 0.55;
+    // City labels are DOM (drei Html, a per-frame transform each): they
+    // fade over the first 15% of the tour's entry and then UNMOUNT, so no
+    // label writes anything while the tour is on.
+    const labelKeep = phase(keep, 0.85, 1);
+    const live = p > 0.55 && keep > 0.85;
     if (live !== labelsLiveRef.current) {
       labelsLiveRef.current = live;
       setLabelsLive(live);
@@ -373,11 +384,11 @@ function KsaMapScene(): JSX.Element {
         const pulse = reduced ? 0.4 : (t * 0.6 + i * 0.3) % 1;
         ring.scale.setScalar(Math.max(0.0001, local * (0.4 + pulse * 1.7)));
         const material = ring.material as THREE.MeshBasicMaterial;
-        material.opacity = reduced ? local * 0.25 : local * (1 - pulse) * 0.6;
+        material.opacity = (reduced ? local * 0.25 : local * (1 - pulse) * 0.6) * keep;
       }
       const label = labelRefs.current[i];
       if (label !== undefined && label !== null) {
-        label.style.opacity = String(local);
+        label.style.opacity = String(local * labelKeep);
       }
     });
 
@@ -395,7 +406,7 @@ function KsaMapScene(): JSX.Element {
     const scan = scanRef.current;
     const scanMat = scanMatRef.current;
     if (scan !== null && scanMat !== null) {
-      if (reduced || p < 0.85) {
+      if (reduced || p < 0.85 || keep < 1) {
         scan.visible = false;
         scanMat.opacity = 0;
       } else {

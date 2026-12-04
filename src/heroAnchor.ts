@@ -131,6 +131,105 @@ export function heroWantsVideo(coarsePointer: boolean): boolean {
   return !(COARSE_PLATE_ONLY && coarsePointer);
 }
 
+/* ── The showcase sequence (Gate 9) ──────────────────────────────────────
+   One scroll-driven pass, rendered ENTIRELY inside the canvas: the emblem
+   grows and turns about its own base, three chip planes fade in and out,
+   and a DOM feature card changes OPACITY only. Nothing in the sequence
+   writes a DOM transform, and the emblem's projected base never moves —
+   scale and yaw pivot on the base point, which is what keeps Gate 7's
+   STATIC assertion green through the whole runway.
+
+   EVERY tunable lives in this one block (owner condition): runway length,
+   growth, yaw angles, phase windows. Phases are [start, end] windows on
+   the DAMPED scrub value, 0..1. */
+export const HERO_SHOW = {
+  /** Runway height in lvh — the scroll travel of the whole sequence. */
+  runwayDesktop: 220,
+  runwayPhone: 140,
+  /** Peak growth of the fitted emblem size at mid-sequence. A wish, not a
+   *  guarantee: the grown TOP is additionally clamped under the REST-state
+   *  chrome/copy ceiling (HeroLogo3D), so the base cannot be pushed and
+   *  the mark cannot climb into the nav. */
+  grow: 1.22,
+  /** Phone growth. The mark already spans 76% of a portrait band — the
+   *  desktop factor would fill the frame and shove the chips off-screen,
+   *  so phones grow gently and the chips sit ON the mark's edges. */
+  growPhone: 1.08,
+  /** Presentation yaw (radians, locale-mirrored): sweep to `yawOpen`
+   *  mid-sequence, settle at `yawRest` when the card arrives. */
+  yawOpen: -0.55,
+  yawRest: -0.12,
+  /** Presentation pitch at the open pose (radians). */
+  pitchOpen: 0.1,
+  phases: {
+    /** Yaw sweeps toward `yawOpen`. */
+    yawIn: [0.05, 0.45],
+    /** Size grows toward `grow`. */
+    growIn: [0.15, 0.45],
+    /** Both ease to their settled values (yawRest, size 1). */
+    settle: [0.55, 0.85],
+    /** First chip starts fading in / last chip fully out. Sized so all
+     *  three hold together through ≈0.50–0.64 before the reverse-stagger
+     *  fade-out — the reference's beat. */
+    chips: [0.28, 0.86],
+    /** Per-chip extra delay in (reverse order out). */
+    chipStagger: 0.06,
+    /** Each chip's own fade width. */
+    chipFade: 0.1,
+    /** The feature card's opacity ramp. */
+    card: [0.8, 0.97],
+  },
+} as const;
+
+/** The showcase scrub — same contract as productScroll: `target` is the
+ *  raw scroll progress across the hero track, `current` is the
+ *  frame-damped copy the scene reads (HeroLogo3D damps it once per
+ *  frame), `driven` is whether Home has the listener attached. Reduced
+ *  motion and a failed GL layer never attach, so every other consumer
+ *  sees a sequence pinned at rest. */
+export const heroScroll = { target: 0, current: 0, driven: false };
+
+/**
+ * Start tracking: progress runs 0→1 from the document top to the moment
+ * `trackEl`'s bottom edge reaches the viewport bottom — the hero track is
+ * the band plus its runway, so p = 1 lands exactly on the curtain's
+ * doorstep. Passive listener; one layout read per scroll event, never per
+ * frame. Returns the detach function; detaching resets the state so no
+ * scrub leaks into a later visit.
+ */
+export function attachHeroScroll(trackEl: HTMLElement): () => void {
+  const onScroll = (): void => {
+    const end = Math.max(1, trackEl.offsetTop + trackEl.offsetHeight - window.innerHeight);
+    const p = window.scrollY / end;
+    heroScroll.target = p < 0 ? 0 : p > 1 ? 1 : p;
+  };
+  onScroll();
+  // A restored scroll position (reload mid-track) starts the sequence ON
+  // its beat instead of flying there from zero.
+  heroScroll.current = heroScroll.target;
+  heroScroll.driven = true;
+  // ?noscroll=1 — bind no listener, same contract as homeScroll and
+  // productScroll: the sequence holds the pose the first read produced and
+  // only the per-event handler cost disappears. Parsed inline so this
+  // module keeps its zero-import property.
+  if (typeof window !== "undefined" && window.location.search.includes("noscroll=1")) {
+    return () => {
+      heroScroll.target = 0;
+      heroScroll.current = 0;
+      heroScroll.driven = false;
+    };
+  }
+  window.addEventListener("scroll", onScroll, { passive: true });
+  window.addEventListener("resize", onScroll);
+  return () => {
+    window.removeEventListener("scroll", onScroll);
+    window.removeEventListener("resize", onScroll);
+    heroScroll.target = 0;
+    heroScroll.current = 0;
+    heroScroll.driven = false;
+  };
+}
+
 /* ── The band signal ──────────────────────────────────────────────────────
    One mutable snapshot shared by the DOM side (video play/pause, plate fade)
    and the canvas side (clear alpha, the logo's render gate). A plain object,
@@ -181,6 +280,16 @@ export const heroBand: {
   /** The emblem's projected box in CSS px, published by HeroLogo3D so the
    *  DOM rotate surface can cover exactly the mark and nothing else. */
   hit: { x: number; y: number; w: number; h: number };
+  /** The feature card's opacity, published by HeroLogo3D from the damped
+   *  scrub (HERO_SHOW.phases.card) gated on the same visibility fade as
+   *  the emblem. The DOM side writes it to the card element — OPACITY
+   *  ONLY, from the one rAF HomePage already runs for the rotate
+   *  surface. Never a transform. */
+  cardOpacity: number;
+  /** The damped scrub the scene actually posed this frame — published for
+   *  the harness (and anything DOM-side that must agree with the canvas
+   *  about where the sequence is). */
+  show: number;
   /** Installed by HeroPlate: re-evaluates whether the video should be
    *  playing. The band observer calls it so the decoder stops the moment the
    *  hero leaves the viewport. */
@@ -194,6 +303,8 @@ export const heroBand: {
   copyBottom: 0.3,
   chromeBottom: 0.09,
   hit: { x: 0, y: 0, w: 0, h: 0 },
+  cardOpacity: 0,
+  show: 0,
   syncVideo: null,
 };
 
@@ -306,6 +417,8 @@ export function resetHeroBand(): void {
   heroBand.copyBottom = 0.3;
   heroBand.chromeBottom = 0.09;
   heroBand.hit = { x: 0, y: 0, w: 0, h: 0 };
+  heroBand.cardOpacity = 0;
+  heroBand.show = 0;
   heroBand.syncVideo = null;
   resetHeroView();
 }
@@ -325,12 +438,6 @@ export function resetHeroBand(): void {
    viewport`. Both thresholds sit strictly inside it, so the flip is invisible
    in both directions; `E` has to be non-zero or there is no room for
    hysteresis and one late frame reopens the blank strip. */
-
-/** Where in the covering window the hero is dropped (scrolling down) and
- *  picked back up (scrolling up). Fractions of E; show < hide is what stops
- *  it flapping at the boundary. */
-const CURTAIN_HIDE_AT = 0.7;
-const CURTAIN_SHOW_AT = 0.3;
 
 export interface CurtainHandle {
   detach: () => void;
@@ -367,17 +474,19 @@ export function attachCurtain(
   };
 
   const remeasure = (): void => {
-    const top = sheet.getBoundingClientRect().top + window.scrollY;
-    sheetTop = top;
-    /* `innerHeight`, deliberately — the one place it is right. Everything
-       GEOMETRIC here is `lvh` so an iOS toolbar cannot resize it, but the
-       question this asks is "does the sheet cover what the visitor can
-       actually see", which is the visual viewport. With the toolbar out
-       `innerHeight` is smaller, so the window comes out LARGER: the error
-       is in the safe direction. */
-    const extra = Math.max(0, sheet.offsetHeight - window.innerHeight);
-    hideAt = top + extra * CURTAIN_HIDE_AT;
-    showAt = top + extra * CURTAIN_SHOW_AT;
+    sheetTop = sheet.getBoundingClientRect().top + window.scrollY;
+    /* The thresholds are the SENTINELS' OWN positions, not a fraction of a
+       measured height. Both mechanisms then key off the same two elements
+       and cannot disagree: the observer watches those elements, and this
+       listener compares `scrollY` against where they are.
+ 
+       Deriving them separately (CSS placed the marks from
+       `--curtain-extra`, this read `offsetHeight - innerHeight`) only
+       agreed while the sheet was exactly `100lvh + --curtain-extra`. The
+       moment content makes it taller — which is exactly what moving Act 2's
+       header into it does — the two fire at different scroll positions. */
+    hideAt = hideMark.getBoundingClientRect().top + window.scrollY;
+    showAt = showMark.getBoundingClientRect().top + window.scrollY;
   };
 
   /** The fail-safe, and the fix for the restore race. Passive, and it only

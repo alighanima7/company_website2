@@ -39,18 +39,19 @@ const OUT_DIR = join(ROOT, "build", "timeline");
  *  tracker and galileosky10 render a static detail page. Scrolling the runway
  *  is what drives `explode` through 0.5, which flips FmcModel's `chipsLive`
  *  state — the scroll-driven re-render at the heart of the reported loop. */
-const RUNWAY_DETAILS = ["fmc130", "fmc920", "fmc920-new", "galileosky"];
-/** Detail pages without a runway — scrolled anyway, as a control. */
-const STATIC_DETAILS = ["tracker", "galileosky10"];
+const RUNWAY_DETAILS = ["fmc920", "galileosky10", "fmc130", "galileosky"];
+/** Detail pages without a runway — scrolled anyway, as a control (the V1
+ *  process documents mount no scene at all). */
+const STATIC_DETAILS = ["tracker", "city"];
 
 /** Products the showroom lists, in order — must match content.ts VISIBLE. */
 const SWITCH_TARGETS = [
+  "tracker",
+  "city",
   "fmc130",
   "fmc920",
-  "fmc920-new",
   "galileosky",
   "galileosky10",
-  "tracker",
 ];
 
 function findChrome() {
@@ -268,7 +269,7 @@ try {
   // After a product has been evicted and reloaded, the canvas must look the
   // same — a blank model or a texture black-out would both pass every counter
   // assertion while being completely broken on screen.
-  console.log(`      I. evict + revisit render check (fmc130, fmc920-new)`);
+  console.log(`      I. evict + revisit render check (fmc130, fmc920)`);
   /* The canvas is created with preserveDrawingBuffer: false, so reading it
      with drawImage() outside the render frame yields a cleared buffer — an
      earlier version of this check reported mean 0.0 for a perfectly healthy
@@ -297,7 +298,7 @@ try {
   }
 
   const renderCheck = {};
-  for (const id of ["fmc130", "fmc920-new"]) {
+  for (const id of ["fmc130", "fmc920"]) {
     const first = await canvasStats(id);
     // Force an eviction: cycle far enough that the keep set drops it.
     for (const other of SWITCH_TARGETS) {
@@ -322,7 +323,7 @@ try {
     "location.hash = '#/support'",
     "location.hash = '#/requests'",
     "location.hash = '#/products/fmc130'",
-    "location.hash = '#/products/fmc920-new'",
+    "location.hash = '#/products/fmc920'",
     "location.hash = '#/products?p=tracker'",
     "location.hash = '#/products?p=galileosky'",
     "document.querySelector('.sr-explode')?.click()",

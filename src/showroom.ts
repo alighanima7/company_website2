@@ -1,27 +1,28 @@
 import { useSyncExternalStore } from "react";
-import type * as THREE from "three";
 
-import type { Bi } from "./locale";
 import type { ProductId } from "./productState";
 
 /**
- * Showroom interaction state — the one bridge between the showroom DOM
- * (gesture layer, strip, explode toggle) and the canvas side (ShowroomRig,
- * CameraRig, the scenes' idle gates).
+ * Stage interaction state — the bridge between the page's drag surface and
+ * the canvas (ShowroomRig, CameraRig, the scenes' idle gates).
+ *
+ * The name is historical: the non-scrolling showroom it was written for is
+ * gone (Gate 11), but the long products page keeps exactly the same
+ * contract on its pinned stage bands — a drag surface writes here, the rig
+ * damps, clamps and eases home, and the scenes hand over their clock yaw
+ * while `active` is true.
  *
  * Two tiers, same pattern as the scroll stores:
  *  · Plain mutable fields for PER-FRAME readers (yaw/pitch/zoom targets,
- *    velocities, interaction timestamps). The rig reads and damps these in
- *    useFrame; the gesture layer writes them from pointer events. No React
- *    in the hot path.
- *  · A tiny subscribe/notify store for the few REACT consumers: model
- *    readiness (poster crossfade) and whether the showroom is active at
- *    all (RouteScene's wrap decision rides the route, not this).
+ *    velocities, interaction timestamps). No React in the hot path.
+ *  · A tiny subscribe/notify store for the one REACT consumer left: model
+ *    readiness, which drives the poster crossfade.
  */
 
 export interface ShowroomState {
-  /** True while the showroom page is mounted — scenes use it to hand their
-   *  yaw to the rig (no clock spins under the user's finger). */
+  /** True while a stage band is pinned and its drag surface is live —
+   *  scenes hand their clock yaw to the rig then (nothing spins under the
+   *  user's finger). */
   active: boolean;
   /** User rotation, radians. Written by the gesture layer, damped+applied
    *  by the rig. */
@@ -39,16 +40,11 @@ export interface ShowroomState {
    *  toward it and CameraRig divides the pose distance by `zoom`. */
   zoom: number;
   zoomTarget: number;
-  /** Explode target for the active product (0 assembled, 1 exploded). */
-  explode: number;
   /** Rolling-FPS gate maintained by the rig: false under sustained low
    *  frame rate — idle sway stops costing frames the device doesn't have. */
   fpsOk: boolean;
   /** Active product's yaw limit (radians, ± symmetric); null = free 360°. */
   maxYaw: number | null;
-  /** The explode value the scene actually damped to this frame (0..1) —
-   *  the label projector's settle gate reads it. */
-  explodeCurrent: number;
   /** Safe-area rects the label projector must keep clear of, published by
    *  ShowroomPage outside the frame loop (mount, selection, resize) so
    *  the per-frame code never reads DOM layout. */
@@ -57,33 +53,6 @@ export interface ShowroomState {
     stripTop: number;
     topInset: number;
   } | null;
-}
-
-/** One exploded-part label, registered by the scene (FmcDevice controlled
- *  mode), positioned per frame by the rig's projector, rendered as plain
- *  DOM by ShowroomPage. Anchors are DATA-DRIVEN: the part's own bbox
- *  center in its local space — no hand-tuned coordinates, so replacing
- *  the GLBs re-derives everything. */
-export interface ShowroomLabel {
-  readonly id: string;
-  readonly tag: string;
-  readonly desc: Bi;
-  readonly node: THREE.Object3D;
-  /** Part-local bbox center (anchor base) and half-extents. */
-  readonly center: THREE.Vector3;
-  readonly halfExtents: THREE.Vector3;
-  /** Which way this part flies on the explode axis (±1) — its outward
-   *  facing for the faces-away fade. */
-  readonly sign: 1 | -1;
-  /** DOM hookups, filled by ShowroomPage after render. */
-  els: {
-    root: HTMLElement | null;
-    line: HTMLElement | null;
-    text: HTMLElement | null;
-  };
-  /** Projector-owned smoothed visibility (occlusion/off-screen fades are
-   *  binary per frame; this damps them so labels never pop). */
-  fade: number;
 }
 
 export const showroomState: ShowroomState = {
@@ -96,10 +65,8 @@ export const showroomState: ShowroomState = {
   lastInteract: 0,
   zoom: 1,
   zoomTarget: 1,
-  explode: 0,
   fpsOk: true,
   maxYaw: null,
-  explodeCurrent: 0,
   safe: null,
 };
 
@@ -125,13 +92,11 @@ export function resetShowroomView(): void {
   showroomState.dragging = false;
   showroomState.zoom = 1;
   showroomState.zoomTarget = 1;
-  showroomState.explodeCurrent = 0;
-  setShowroomExplode(false);
 }
 
-/** One-finger rotate for a stage surface, shared by the showroom's
- *  gesture layer and the phone detail page. Writes straight into
- *  showroomState; ShowroomRig damps, clamps and eases it home. */
+/** One-finger rotate for a stage surface — the products page's pinned
+ *  stage bands. Writes straight into showroomState; ShowroomRig damps,
+ *  clamps and eases it home. */
 export function dragRotate(dx: number, dy: number): void {
   showroomState.yaw += dx * 0.0075;
   showroomState.pitch += dy * 0.006;
@@ -151,33 +116,17 @@ export function endDrag(yawVelocity: number): void {
   showroomState.lastInteract = performance.now();
 }
 
-/* ── React-visible slices: explode toggle + model readiness + labels ──── */
+/* ── React-visible slice: model readiness ─────────────────────────────────
+   Gate 11 removed the other two consumers of this store. The explode
+   TOGGLE went with the showroom (the long page's §4 explodes by scroll),
+   and the 3D part-label registry went with it (the V2 step card narrates
+   instead — see the Gate 11 plan). What is left is the poster channel:
+   one boolean saying whether the staged model is actually on screen yet,
+   which both the poster <img> and the pre-React poster boot subscribe
+   to. */
 
 const listeners = new Set<() => void>();
 let modelReady = false;
-let explodeOn = false;
-let labels: readonly ShowroomLabel[] = [];
-
-/** Scene-side registration (FmcDevice controlled mode). Replaces any
- *  previous set — one product's labels exist at a time. */
-export function registerShowroomLabels(next: readonly ShowroomLabel[]): void {
-  labels = next;
-  notify();
-}
-
-export function clearShowroomLabels(): void {
-  if (labels.length === 0) return;
-  labels = [];
-  notify();
-}
-
-export function getShowroomLabels(): readonly ShowroomLabel[] {
-  return labels;
-}
-
-export function useShowroomLabels(): readonly ShowroomLabel[] {
-  return useSyncExternalStore(subscribe, getShowroomLabels);
-}
 
 function notify(): void {
   listeners.forEach((listener) => {
@@ -185,24 +134,11 @@ function notify(): void {
   });
 }
 
-/** Called by each scene's model component once its content is actually
- *  mounted (for GLB scenes that means the decode finished — the component
- *  below the Suspense boundary exists). No-op outside the showroom. */
-/** The explode text-toggle. RouteScene (canvas tree) and ShowroomPage
- *  (DOM tree) both subscribe — this is their only shared switch. */
-export function setShowroomExplode(on: boolean): void {
-  if (explodeOn === on) return;
-  explodeOn = on;
-  showroomState.explode = on ? 1 : 0;
-  notify();
-}
-
-export function getShowroomExplode(): boolean {
-  return explodeOn;
-}
-
-export function useShowroomExplode(): boolean {
-  return useSyncExternalStore(subscribe, getShowroomExplode);
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 export function markStageReady(): void {
@@ -226,13 +162,6 @@ export function getModelReady(): boolean {
  *  for scene readiness through the same store the poster <img> uses. */
 export function subscribeModelReady(listener: () => void): () => void {
   return subscribe(listener);
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
 }
 
 export function useModelReady(): boolean {

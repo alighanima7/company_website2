@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
 
-import { ABOUT, DOMAINS, FORM, isVisibleProductId, OFFERS, OFFERS_PAGE, REQUESTS_PAGE, routeLabel, STATS, VISIBLE_PRODUCTS } from "../content";
+import { ABOUT, DOMAINS, FORM, resolveProductId, OFFERS, OFFERS_PAGE, REQUESTS_PAGE, routeLabel, STATS, VISIBLE_PRODUCTS } from "../content";
 import { useLocale } from "../locale";
 import type { Bi, Locale } from "../locale";
 import { useHashQuery } from "../router";
@@ -67,8 +67,10 @@ function RequestForm({ l }: { l: Locale }): JSX.Element {
   //     never clears what is in the box).
   const query = useHashQuery();
   useEffect(() => {
-    const id = new URLSearchParams(query).get("product");
-    if (id === null || !isVisibleProductId(id)) return;
+    // resolveProductId applies the retired-id aliases (old "fmc920-new"
+    // links keep seeding the promoted FMC920) before validating.
+    const id = resolveProductId(new URLSearchParams(query).get("product"));
+    if (id === null) return;
     const product = VISIBLE_PRODUCTS.find((p) => p.id === id);
     if (product === undefined) return;
     const next = seedLine(product.name, l);

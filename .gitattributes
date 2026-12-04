@@ -1,0 +1,14 @@
+# index.html carries the inline theme bootstrap, and the CSP in public/_headers
+# and vercel.json pins that script's sha256. A browser hashes the script as the
+# HTML parser sees it — CR folded to LF — so a CRLF copy of this file hashes to
+# a value no browser will ever ask for. Pinning it to LF keeps the raw bytes and
+# the parsed text identical, which is what makes the committed hash readable by
+# a human and reproducible on any machine.
+#
+# check-launch.mjs normalises before hashing regardless, so this rule is
+# belt-and-braces rather than load-bearing. See the hash note in
+# public/_headers.
+#
+# Deliberately scoped to this ONE file: no `* text=auto`, so nothing else in
+# the tree changes line endings.
+index.html text eol=lf

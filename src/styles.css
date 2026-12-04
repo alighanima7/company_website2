@@ -207,8 +207,8 @@
   /* Clean-studio light: no scanline texture — unbroken paper canvas. */
   --scan-line: transparent;
   --scan-blend: normal;
-  /* Showroom: the active product name in the strip, the "View details"
-     link, and the exploded-label dot + leader line. This token carries
+  /* The products page: the active rail entry, the V3 pills' active state
+     and the step card's accents. This token carries
      TEXT, so it answers to the 4.5:1 body floor — not a UI floor. Raw palm
      green #198948 only reaches 4.07:1 on paper, so light runs it one step
      darker: #16793F = 5.00:1 on #F0F6F4. The same step also lifts the
@@ -358,7 +358,9 @@ html[lang="en"] {
 .spec-row,
 .gl-hint,
 .theme-toggle,
-.lang-toggle {
+.lang-toggle,
+.pp-sheet,
+.fleet-card {
   --ink: var(--text-on-surface);
   --heading: var(--text-on-surface);
   --dim: var(--muted-on-surface);
@@ -577,16 +579,15 @@ main summary,
 .copy-block,
 .glass-card,
 .site-footer,
-/* The phone detail layout is borderless, so its text is no longer inside
-   a .copy-block — without these it inherited `main`'s pointer-events:none
-   and every tap fell straight through to the canvas. */
-.detail-lede,
-.detail-flow,
-/* …and the rotate surface itself, which is not a link or a text block:
-   without this the one-finger drag never reached its handlers — the
-   touch was swallowed by main's pointer-events:none and the model sat
-   still. */
-.detail-grab {
+/* The products page's panel is not inside a .copy-block — without this it
+   inherits `main`'s pointer-events:none and every tap (the quote CTA, the
+   V3 pills, the rail) falls straight through to the canvas. */
+.pp-sheet,
+.pp-rail,
+/* …and the drag surface itself, which is not a link or a text block:
+   without this the one-finger drag never reaches its handlers — the touch
+   is swallowed by main's pointer-events:none and the model sits still. */
+.stage-grab {
   pointer-events: auto;
 }
 
@@ -940,11 +941,17 @@ main summary,
 
 /* Scroll invitation at the first viewport's foot; the Home scroll
    listener fades it out on the first wheel tick. */
+/* FIXED, not a child of the band. Parked in the band it scrolled up and
+   crossed the fixed emblem — measured 6963px² of overlap. At the foot of
+   the viewport it cannot reach the mark at any scroll position. */
 .scroll-cue {
-  position: absolute;
-  top: calc(100svh - 92px);
+  position: fixed;
+  z-index: 12;
+  top: auto;
+  bottom: calc(22px + env(safe-area-inset-bottom));
   left: 50%;
   translate: -50% 0;
+  transition: opacity 260ms ease;
   display: grid;
   justify-items: center;
   gap: 6px;
@@ -954,6 +961,12 @@ main summary,
 .scroll-cue .mono {
   font-size: 9px;
   color: var(--faint);
+}
+/* One-shot: the first scroll answers the invitation. A class, set once by
+   a passive listener — nothing per-frame. */
+.scroll-cue.cue-off {
+  opacity: 0;
+  pointer-events: none;
 }
 .cue-line {
   width: 1px;
@@ -968,11 +981,13 @@ main summary,
   100% { transform: scaleY(0); transform-origin: bottom; }
 }
 
+/* Act 2's scroll track. Its header moved into the curtain, so this is now
+   the stage alone: the 3D map renders in the fixed canvas behind it and
+   this section only supplies the travel the film is scrubbed against.
+   `lvh`, not `svh` — an iOS toolbar sliding must not change the length of
+   Act 2's track mid-scroll, for the same reason the hero is pinned to it. */
 .home-map {
-  min-height: 145svh;
-  display: flex;
-  align-items: flex-end;
-  padding: 40px 4vw 14svh;
+  min-height: 145lvh;
 }
 /* ── Act 2 landing panel: fits its viewport, never scrolls inside ──────
    The panel used to be capped at a slice of the viewport HEIGHT while
@@ -1149,7 +1164,7 @@ html[lang="en"] .page-head h2 { font-size: clamp(25px, 3.2vw, 42px); }
 
    What has to be neutralised, measured rather than guessed:
    · `h1` brings display:grid, margin-top:26px and a much larger ramp;
-   · `html[lang="en"] h1` (0,1,1) outranks .detail-name (0,1,0), so the
+   · `html[lang="en"] h1` (0,1,1) outranks .pp-name (0,1,0), so the
      English detail name was being sized by the h2 ramp all along;
    · a promoted h3→h2 would inherit h2's margin-top and line-height, and
      in English h2's far larger font-size.                               */
@@ -1169,8 +1184,8 @@ html[lang="en"] .page-head h1 {
   line-height: 1.22;
   letter-spacing: normal;
 }
-h1.detail-name { display: block; }
-html[lang="en"] h1.detail-name {
+h1.pp-name { display: block; }
+html[lang="en"] h1.pp-name {
   font-size: clamp(20px, 2.6vw, 36px);
   line-height: 1.2;
   letter-spacing: normal;
@@ -1398,400 +1413,158 @@ h2 {
   vertical-align: 2px;
 }
 
-/* ── Products page ────────────────────────────────────────────────────── */
+/* ════════════════════════════════════════════════════════════════════════
+   THE PRODUCTS PAGE (Gate 11) — one long scrolling page.
 
-.product-stage {
+   The showroom's single screen and the per-product detail pages are gone.
+   Five sections scroll past ONE fixed canvas:
+
+     · a 3D section is a `.pp-track` (the scroll travel) holding a
+       `.stage-band` that PINS — the band is TRANSPARENT, so the canvas
+       shows through it, and a `.pp-panel` carries the copy beside it;
+     · a text section (`.pp-intro`, `.pp-cta`) is an OPAQUE sheet that
+       slides over the canvas on the compositor — the curtain mechanic
+       from Gate 7, no JavaScript in the path.
+
+   Nothing here is positioned from scroll. The models move inside the
+   canvas; the panels crossfade on section CROSSINGS (a class), and the
+   rail's active dot comes from an IntersectionObserver.
+   ════════════════════════════════════════════════════════════════════ */
+
+.pp {
   position: relative;
-  min-height: 100svh;
-  display: flex;
-  align-items: center;
-  padding: 110px 4vw 80px;
+  /* The page's own sheets paint their background; the stage bands do not,
+     which is how the canvas shows through exactly where it should. */
+  background: none;
 }
 
-/* Static device shot shown in the open half when the WebGL layer died —
-   framed as a product photo card so it sits right on both themes. */
-.product-fallback {
-  position: absolute;
-  inset-inline-end: 5vw;
-  top: 50%;
-  translate: 0 -50%;
-  width: min(42vw, 520px);
-  border-radius: 22px;
-  border: 1px solid var(--line);
-  box-shadow: var(--tile-shadow);
-}
-
-/* The detail panel sizes to its content and the PAGE scrolls — it never
-   scrolls inside. The old cap (100svh − 170px + overflow-y:auto) hid
-   431–711px of every product behind an inner scrollbar, and because a
-   non-visible overflow on one axis forces the other from `visible` to
-   `auto`, a 1px rounding overflow also painted a 10.4px HORIZONTAL bar
-   across the bottom. Both bars are gone with the cap. */
-.product-panel {
-  padding: clamp(20px, 2.6svh, 32px) clamp(20px, 2vw, 34px);
-}
-
-/* Scroll-driven teardown (FMC devices): the track wrapper grows a runway
-   and the stage section pins — the fixed canvas behind plays the exploded
-   view across the travel. Scoping `sticky` to .explode-track is what lets
-   the stage RELEASE at the end of the runway so the spec section below
-   scrolls over the page normally. The track exists only while an FMC
-   product is in detail view; under reduced motion ProductsPage renders
-   neither track nor cue and the device holds its assembled pose. */
-.explode-track {
+/* ── The scroll travel ──────────────────────────────────────────────────
+   Height is an inline style from PRODUCTS_SHOW (src/productScroll.ts) in
+   lvh — the LARGE viewport, so an iOS toolbar sliding cannot change a
+   section's travel mid-scroll. */
+.pp-track {
   position: relative;
 }
-.page-products-track .product-stage {
+
+/* ── The pinned stage band ─────────────────────────────────────────────
+   One viewport tall and transparent. `top: 0` with the track as the
+   sticky container means the band holds while its section's travel runs
+   and RELEASES at the end, so the next section scrolls over it. */
+.stage-band {
   position: sticky;
   top: 0;
-}
-/* Height comes from RUNWAY_SVH (src/productScroll.ts) as an inline style —
-   this block only exists so reduced motion can collapse the track. */
-.explode-runway {
-  height: 0;
-}
-
-
-/* ── Products · SHOWROOM: one non-scrolling screen ────────────────────
-   BORDERLESS by principle: no cards, no panels, no glass, no filled
-   pills. Text and controls sit directly on the stage; the only allowed
-   decoration is the in-canvas floor ring, the faint index numeral and
-   the single hairline above the product strip. Model inline-start, text
-   zone inline-end (logical properties mirror the whole layout for LTR,
-   matching the camera's locale mirror). */
-
-body[data-showroom] {
-  overflow: hidden;
-  overscroll-behavior: none;
-}
-body[data-showroom] .site-footer,
-body[data-showroom] .theme-veil {
-  display: none;
-}
-/* The stage owns every touch on this route (rotate/zoom — nothing to
-   scroll); all other routes keep pan-y pinch-zoom. */
-body[data-showroom] .stage,
-body[data-showroom] .stage canvas {
-  touch-action: none;
-}
-
-.sr-root {
-  position: fixed;
-  inset: 0;
-  z-index: 10;
-  padding:
-    calc(16px + env(safe-area-inset-top))
-    calc(16px + env(safe-area-inset-right))
-    calc(16px + env(safe-area-inset-bottom))
-    calc(16px + env(safe-area-inset-left));
-  pointer-events: none; /* children opt back in */
-}
-
-/* Huge faint index numeral — background, model side. */
-.sr-numeral {
-  position: absolute;
-  /* Above the hint/explode control row (block-end 124–132px) with room
-     to spare — the glyph box may touch the MODEL (it is the background)
-     but never a control or text. */
-  inset-block-end: 196px;
-  /* PHYSICAL sides on purpose: the element carries dir="ltr" for digit
-     order, which would flip its OWN logical inset against the page's. */
-  right: 2vw;
-  font-size: clamp(150px, 24vw, 300px);
-  line-height: 0.8;
-  font-weight: 600;
-  color: var(--ink);
-  /* ≈1.05:1 against the canvas in both themes — a watermark, not type.
-     Dark ink is brighter per unit alpha, so it runs lower. */
-  opacity: 0.028;
-  letter-spacing: -0.04em;
-  user-select: none;
-}
-:root:not([data-theme="dark"]) .sr-numeral {
-  opacity: 0.04;
-}
-html[dir="rtl"] .sr-numeral {
-  right: auto;
-  left: 2vw;
-}
-
-/* Poster: covers the model zone during loads; crossfades out when the
-   live scene reports ready; IS the experience without WebGL. */
-.sr-poster {
-  position: absolute;
-  inset-inline-end: 4vw;
-  top: 50%;
-  translate: 0 -50%;
-  width: min(46vw, 620px);
-  height: auto;
-  object-fit: contain;
-  opacity: 1;
-  transition: opacity 0.45s ease;
+  height: 100lvh;
+  display: grid;
+  align-content: end;
+  justify-items: center;
   pointer-events: none;
 }
-.sr-poster[data-ready] {
-  opacity: 0;
-}
 
-/* Gesture surface: the model half. Rotate (drag) + zoom (wheel/pinch). */
-.sr-gesture {
+/* The drag surface: covers the model half only, so it can never sit over
+   the copy. `pan-y` lets the BROWSER arbitrate — a vertical drag is a page
+   scroll and we get pointercancel, so a flick that became a scroll never
+   also spins the model. */
+.stage-grab {
   position: absolute;
-  inset-block: 70px 120px;
+  inset-block: 0;
   inset-inline-end: 0;
-  width: 55%;
+  inline-size: 52%;
   pointer-events: auto;
-  touch-action: none;
+  touch-action: pan-y;
   cursor: grab;
 }
-.sr-gesture:active {
+.stage-grab:active {
   cursor: grabbing;
 }
 
-.sr-hint {
-  position: absolute;
-  inset-block-end: 132px;
-  inset-inline-end: clamp(16px, 6vw, 90px);
+.stage-cue {
+  position: relative;
+  margin: 0 0 clamp(18px, 5lvh, 54px);
   font-size: 12.5px;
   color: var(--dim);
+  text-align: center;
   pointer-events: none;
 }
 
-/* ── Explode toggle: the showroom's only real BUTTON ──────────────────
-   Everything else on this route is plain text on the stage; this control
-   performs an action, so it is the one element allowed to look like a
-   control. A translucent green pill: a two-stop fill in the brand green
-   (--cta-rgb is palm green #198948 in light, the glow green #3FD97F in
-   dark), a hairline inner edge, a top sheen and a soft drop shadow.
-
-   The glass is FAKED on purpose — no backdrop-filter, no filter, no
-   will-change anywhere in this block. Those promote a compositing layer
-   directly over the WebGL canvas, which is a live suspect in the
-   intermittent blank-canvas report; gradients and box-shadows composite
-   without one. Pressed is an inset shadow rather than a transform for
-   the same reason (a transform would churn a layer on every mousedown).
-
-   Position is untouched from the text-link version: same insets, same
-   anchor, so the control stays exactly where it sat under the model. */
-.sr-explode {
-  position: absolute;
-  inset-block-end: 124px;
-  inset-inline-end: clamp(16px, 24vw, 420px);
-  pointer-events: auto;
-
-  /* Alpha bases: the palette's paper for the sheen, its deep teal (light)
-     / night (dark) for the shade — the same two colours the glass tokens
-     above already blend, expressed as triples so they can carry alpha. */
-  --pill-sheen: 240, 246, 244;
-  --pill-shade: 25, 88, 106;
-
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 40px;
-  padding: 9px 18px;
-  border: 0;
-  border-radius: 999px;
-  font: inherit;
-  font-size: 14.5px;
-  /* Pinned: the body line-height differs per locale (1.85 ar / 1.6 en),
-     which would hand the two locales different pill heights. */
-  line-height: 1.25;
-  font-weight: 600;
-  color: var(--heading);
-  text-decoration: none;
-  cursor: pointer;
-  background-color: transparent;
-  background-image: linear-gradient(
-    to bottom,
-    rgba(var(--cta-rgb), 0.18),
-    rgba(var(--cta-rgb), 0.3)
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(var(--pill-sheen), 0.55),
-    inset 0 0 0 1px rgba(var(--cta-rgb), 0.42),
-    0 1px 2px rgba(var(--pill-shade), 0.14),
-    0 6px 14px rgba(var(--pill-shade), 0.18);
-  transition: background-image 0.14s ease, box-shadow 0.14s ease, color 0.14s ease;
-}
-:root[data-theme="dark"] .sr-explode {
-  --pill-sheen: 240, 246, 244;
-  --pill-shade: 3, 22, 27;
-  background-image: linear-gradient(
-    to bottom,
-    rgba(var(--cta-rgb), 0.14),
-    rgba(var(--cta-rgb), 0.24)
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(var(--pill-sheen), 0.18),
-    inset 0 0 0 1px rgba(var(--cta-rgb), 0.34),
-    0 1px 2px rgba(var(--pill-shade), 0.5),
-    0 6px 16px rgba(var(--pill-shade), 0.45);
-}
-
-/* The +/− indicator as a small inset chip. It is a sibling of the label
-   text inside the flex row, so `direction` alone parks it on the trailing
-   side — left in Arabic, right in English — exactly where bidi used to
-   put it when the sign was part of the string. */
-.sr-explode-sign {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 19px;
-  height: 19px;
-  border-radius: 50%;
-  font-size: 13px;
-  line-height: 1;
-  background-image: linear-gradient(
-    to bottom,
-    rgba(var(--cta-rgb), 0.3),
-    rgba(var(--cta-rgb), 0.44)
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(var(--pill-sheen), 0.4),
-    inset 0 0 0 1px rgba(var(--cta-rgb), 0.5);
-}
-
-/* Hover only where a pointer can actually hover — touch never sticks. */
-@media (hover: hover) and (pointer: fine) {
-  .sr-explode:hover {
-    background-image: linear-gradient(
-      to bottom,
-      rgba(var(--cta-rgb), 0.26),
-      rgba(var(--cta-rgb), 0.4)
-    );
-    box-shadow:
-      inset 0 1px 0 rgba(var(--pill-sheen), 0.65),
-      inset 0 0 0 1px rgba(var(--cta-rgb), 0.55),
-      0 1px 2px rgba(var(--pill-shade), 0.16),
-      0 8px 18px rgba(var(--pill-shade), 0.22);
-  }
-  :root[data-theme="dark"] .sr-explode:hover {
-    background-image: linear-gradient(
-      to bottom,
-      rgba(var(--cta-rgb), 0.2),
-      rgba(var(--cta-rgb), 0.32)
-    );
-    box-shadow:
-      inset 0 1px 0 rgba(var(--pill-sheen), 0.24),
-      inset 0 0 0 1px rgba(var(--cta-rgb), 0.45),
-      0 1px 2px rgba(var(--pill-shade), 0.5),
-      0 8px 20px rgba(var(--pill-shade), 0.5);
-  }
-}
-
-/* Pressed: the sheen goes out and the fill sinks — the pill reads pushed
-   in without a transform. */
-.sr-explode:active {
-  background-image: linear-gradient(
-    to bottom,
-    rgba(var(--cta-rgb), 0.34),
-    rgba(var(--cta-rgb), 0.24)
-  );
-  box-shadow:
-    inset 0 2px 4px rgba(var(--pill-shade), 0.28),
-    inset 0 0 0 1px rgba(var(--cta-rgb), 0.5),
-    0 1px 1px rgba(var(--pill-shade), 0.12);
-}
-:root[data-theme="dark"] .sr-explode:active {
-  box-shadow:
-    inset 0 2px 5px rgba(var(--pill-shade), 0.65),
-    inset 0 0 0 1px rgba(var(--cta-rgb), 0.42),
-    0 1px 1px rgba(var(--pill-shade), 0.4);
-}
-
-/* The site's standard ring, on a token that clears 3:1 in both themes
-   (light #0C3845 11.5:1 on paper, dark #3FD97F 10:1 on the night stage). */
-.sr-explode:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sr-explode { transition: none; }
-}
-
-/* ── Text zone: free-floating copy, no container ─────────────────────── */
-
-.sr-text {
-  position: absolute;
-  inset-inline-start: clamp(20px, 6vw, 110px);
-  top: 50%;
-  translate: 0 -50%;
+/* ── The copy panel beside the stage ───────────────────────────────────
+   Also sticky, so it rides the pinned band; glass over the canvas, with
+   the on-surface ink scope (see the surface-scope block near the top —
+   `.pp-panel` is listed there, without which light-theme headings fall to
+   ~2:1 on the teal panel). */
+/* The panel is a LAYOUT SHELL: full-height and sticky so it rides the
+   pinned band, but transparent. The glass is `.pp-sheet` inside it, which
+   is content-sized — the reference shows a CARD beside the device, and a
+   full-height box painted a floor-to-ceiling slab (measured in the
+   en/light frames). */
+.pp-panel {
+  position: sticky;
+  top: 0;
+  height: 100lvh;
+  margin-top: -100lvh;
+  display: grid;
+  align-content: center;
+  justify-items: start;
   width: min(42vw, 520px);
+  margin-inline-start: clamp(64px, 8vw, 150px);
+  pointer-events: none;
+}
+.pp-sheet {
   display: grid;
   gap: 10px;
+  width: 100%;
+  padding: 26px 28px;
+  border-radius: 20px;
+  border: 1px solid var(--glass-edge);
+  background: var(--panel-grad-inline);
+  -webkit-backdrop-filter: var(--panel-backdrop);
+  backdrop-filter: var(--panel-backdrop);
+  box-shadow: var(--panel-shadow);
   pointer-events: auto;
 }
-.sr-text-in {
-  animation: sr-in 0.38s ease both;
+.pp-panel-process {
+  width: min(46vw, 580px);
 }
-.sr-text-out {
-  animation: sr-out 0.38s ease both;
-  pointer-events: none;
-}
-@keyframes sr-in {
-  from { opacity: 0; translate: 0 calc(-50% + 10px); }
-  to { opacity: 1; translate: 0 -50%; }
-}
-@keyframes sr-out {
-  from { opacity: 1; translate: 0 -50%; }
-  to { opacity: 0; translate: 0 calc(-50% - 10px); }
-}
-/* Phone variants: the text zone is bottom-docked there (no -50% shift). */
-@keyframes sr-in-m {
-  from { opacity: 0; translate: 0 10px; }
-  to { opacity: 1; translate: 0 0; }
-}
-@keyframes sr-out-m {
-  from { opacity: 1; translate: 0 0; }
-  to { opacity: 0; translate: 0 -10px; }
-}
-
-.sr-index {
-  font-size: 12px;
-  letter-spacing: 0.18em;
-  color: var(--emerald-bright);
-}
-.sr-text .sr-name {
-  margin: 0;
-  /* Weight and display are pinned here, not inherited from the tag: the
-     live panel's name is the view's <h1> while the outgoing crossfade
-     ghost is a <p> (one <h1> per view, never two mid-switch), and the two
-     must be pixel-identical. */
-  display: grid;
-  font-weight: 700;
-  font-size: clamp(30px, 3.6vw, 56px);
+.pp-heading {
+  margin: 0 0 6px;
+  font-size: clamp(22px, 2.8vw, 34px);
   line-height: 1.25;
   color: var(--heading);
 }
-html[lang="en"] .sr-text .sr-name {
-  font-size: clamp(26px, 3vw, 46px);
-  line-height: 1.1;
+
+/* Product card inside a panel. */
+.pp-name {
+  margin: 0;
+  font-size: clamp(24px, 2.6vw, 38px);
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--heading);
 }
-.sr-tag {
+.pp-tag {
   font-size: 12px;
   letter-spacing: 0.14em;
   color: var(--faint);
 }
-.sr-features {
-  margin: 6px 0 0;
+.pp-lead {
+  margin: 4px 0 0;
+  font-size: 14.5px;
+  line-height: 1.8;
+  color: var(--dim);
+}
+.pp-features {
+  margin: 8px 0 0;
   padding: 0;
   list-style: none;
   display: grid;
-  gap: 4px;
-}
-.sr-features li {
-  display: flex;
-  align-items: center;
+  gap: 5px;
   font-size: 14px;
-  line-height: 1.85;
+  line-height: 1.8;
   color: var(--dim);
 }
-/* Marker as a flex item: optically centered on the line box in every
-   theme/locale (the old inline-block + vertical-align baseline hack
-   drifted between Arabic and Latin metrics). */
-.sr-features li::before {
+.pp-features li {
+  display: flex;
+  align-items: center;
+}
+.pp-features li::before {
   content: "";
   flex: 0 0 auto;
   width: 6px;
@@ -1800,632 +1573,432 @@ html[lang="en"] .sr-text .sr-name {
   background: var(--signal);
   margin-inline-end: 10px;
 }
-.sr-feature-text {
-  /* One short line each — longer copy lives on the detail page. */
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.pp-quote {
+  justify-self: start;
+  margin-top: 12px;
 }
 
-.sr-ctas {
-  margin-top: 14px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 26px;
+/* Two cards share ONE cell and crossfade as the stage hands over —
+   opacity and visibility only, never a transform. They stack inside their
+   own container so the panel's heading and pills keep their own rows. */
+.pp-swaps {
+  display: grid;
+}
+.pp-swap {
+  grid-area: 1 / 1;
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.32s ease;
+}
+.pp-swap.is-on {
+  opacity: 1;
+  visibility: visible;
+}
+.pp-sibling-note {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: var(--faint);
 }
 
-/* Text links — the showroom's only "buttons". 44px hit areas via
-   padding; focus = thicker underline in the focus color, no rings. */
-.sr-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 11px 2px;
-  background: none;
-  border: 0;
-  font: inherit;
-  font-size: 14.5px;
-  color: var(--ink);
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 7px;
-  text-decoration-thickness: 1px;
-  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
-  transition: color 0.2s ease, text-decoration-color 0.2s ease;
+/* ── §1 intro and §5 CTA: opaque sheets ────────────────────────────────
+   These are what cover the canvas while it is parked. */
+.pp-intro,
+.pp-cta {
+  position: relative;
+  z-index: 1;
+  background: var(--bg);
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: clamp(60px, 12lvh, 140px) 6vw;
 }
-.sr-link:hover {
-  text-decoration-color: currentColor;
+.pp-intro h1 {
+  margin: 0;
+  max-width: 20ch;
 }
-.sr-link-primary {
-  color: var(--sr-active);
-  font-weight: 600;
+.pp-intro .lead,
+.pp-cta .lead {
+  max-width: 56ch;
 }
-.sr-link:focus-visible {
-  outline: none;
-  color: var(--focus);
-  text-decoration: underline;
-  text-decoration-color: var(--focus);
-  text-decoration-thickness: 3px;
-  text-underline-offset: 7px;
+.pp-cta {
+  gap: 16px;
 }
 
-/* ── Bottom strip: the lineup as plain text over one hairline ────────── */
-
-.sr-strip {
-  position: absolute;
-  inset-inline: 0;
-  inset-block-end: calc(10px + env(safe-area-inset-bottom));
-  display: flex;
-  justify-content: center;
-  gap: 4px;
-  padding: 6px clamp(16px, 5vw, 64px) 2px;
-  border-top: 1px solid var(--line);
-  pointer-events: auto;
-  overflow-x: auto;
-  scrollbar-width: none;
-  scroll-snap-type: x proximity;
-  touch-action: pan-x;
-}
-.sr-strip::-webkit-scrollbar {
-  display: none;
-}
-.sr-tab {
-  flex: 0 0 auto;
-  scroll-snap-align: center;
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px; /* hard tap floor — survives every padding trim */
-  padding: 12px 14px;
-  background: none;
-  border: 0;
-  font: inherit;
-  font-size: 13.5px;
-  color: var(--dim);
-  cursor: pointer;
-  text-decoration: none;
-  transition: color 0.2s ease;
-}
-.sr-tab:hover {
-  color: var(--ink);
-}
-.sr-tab.is-active {
-  color: var(--sr-active);
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 8px;
-  text-decoration-thickness: 2px;
-}
-
-/* Focus LAST, and with the active state named explicitly: .sr-tab.is-active
-   and a bare .sr-tab:focus-visible have identical specificity, so whichever
-   came later won — and `is-active` did, which left a focused active tab
-   painting its ordinary active green with no focus state at all. Focus now
-   recolours to --focus and thickens the underline, so active (green, 2px)
-   and focused (focus colour, 3px) can never be confused. */
-.sr-tab:focus-visible,
-.sr-tab.is-active:focus-visible {
-  outline: none;
-  color: var(--focus);
-  text-decoration: underline;
-  text-decoration-color: var(--focus);
-  text-decoration-thickness: 3px;
-  text-underline-offset: 7px;
-}
-
-/* ── Showroom part labels: the chips, borderless ─────────────────────
-   The exploded view reuses the detail chips' anchors and content, but on
-   this page they are plain text with a thin leader — no box, no glass. */
-body[data-showroom] .callout {
-  border: 0;
-  border-radius: 0;
-  background: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  box-shadow: none;
-  padding: 0 0 0 14px;
+/* ── §2's vertical process stops (V1) ──────────────────────────────────
+   The rail is vertical here — the reference's horizontal line turned on
+   its side, because the stops ride a tall panel beside the stage. A stop
+   lights when its slice is reached; the fill is a class, not a scroll
+   write. */
+.pp-stops {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 16px;
   position: relative;
 }
-body[data-showroom] .callout::before {
+.pp-stops::before {
   content: "";
   position: absolute;
-  inset-inline-start: 0;
-  top: 0.7em;
-  width: 10px;
-  height: 1px;
-  background: var(--signal);
+  inset-block: 8px;
+  inset-inline-start: 7px;
+  width: 2px;
+  background: color-mix(in srgb, var(--signal) 22%, transparent);
 }
-body[data-showroom] .callout-spec {
-  display: none;
-}
-
-/* ── Showroom exploded-part labels (srx) ─────────────────────────────
-   Positioned per frame by the rig's projector: the ROOT translates to
-   the anchor (the part's projected bbox center), the DOT sits at the
-   root origin, the LINE rotates from that origin to the text's near
-   edge, and the TEXT carries its own offset. Borderless: plain type +
-   one hairline + a knockout-ringed dot. */
-.srx {
-  position: fixed;
-  left: 0;
-  top: 0;
-  z-index: 12;
-  opacity: 0;
-  pointer-events: none;
-  will-change: transform, opacity;
-}
-.srx-dot {
-  position: absolute;
-  width: 7px;
-  height: 7px;
-  margin: -3.5px 0 0 -3.5px;
-  border-radius: 50%;
-  /* Dark: the brighter ice-green — ≥3:1 against every part shade the
-     models carry (near-black housings AND the gray harness wiring). */
-  background: var(--ice);
-  /* Knockout edge: a ring of the page canvas color separates the dot
-     from BOTH the part behind it and the background — no box, no pill. */
-  box-shadow: 0 0 0 2px var(--sr-knockout);
-}
-:root:not([data-theme="dark"]) .srx-dot {
-  background: var(--sr-active);
-  /* Light: one extra hairline OUTSIDE the paper knockout. Against black
-     housings the paper ring is the ≥3:1 edge; against mid-gray wiring
-     the dark hairline is — every part shade gets a passing boundary. */
-  box-shadow: 0 0 0 2px var(--sr-knockout), 0 0 0 3px rgba(12, 56, 69, 0.85);
-}
-.srx-line {
-  position: absolute;
-  left: 0;
-  top: 0;
-  height: 1px;
-  background: var(--sr-active);
-  opacity: 0.75;
-  transform-origin: 0 50%;
-}
-.srx-text {
-  position: absolute;
-  left: 0;
-  top: 0;
+.pp-stop {
   display: grid;
-  gap: 2px;
-  /* EXPLICIT max-content, because shrink-to-fit cannot do the job here:
-     this box is absolutely positioned inside a zero-width fixed .srx, so
-     the available width is 0 and the used width collapses to the widest
-     item's MIN-content — and .srx-desc's `overflow: hidden` makes its
-     min-content 0. The column was therefore sized by the short mono tag
-     alone (101px) while the English description needed 253px, and every
-     description was ellipsised. max-content sizes to the description and
-     max-width still caps the label. */
-  width: max-content;
-  max-width: 260px;
+  grid-template-columns: auto 1fr;
+  column-gap: 14px;
+  align-items: start;
+  opacity: 0.45;
+  transition: opacity 0.35s ease;
 }
-.srx-tag {
-  font-size: 10px;
+.pp-stop.is-on {
+  opacity: 1;
+}
+.pp-stop-dot {
+  grid-row: span 3;
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--signal) 45%, transparent);
+  background: var(--bg);
+  transition: background-color 0.35s ease, border-color 0.35s ease;
+}
+.pp-stop.is-on .pp-stop-dot {
+  background: var(--signal);
+  border-color: var(--signal);
+}
+.pp-stop-num {
+  font-size: 11px;
   letter-spacing: 0.18em;
   color: var(--emerald-bright);
-  white-space: nowrap;
-  text-shadow: var(--label-halo), var(--label-halo);
 }
-.srx-desc {
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 260px;
-  /* The canvas under a label is not uniform (contact shadow in light,
-     halo in dark). The site's label-halo token backs the glyphs with
-     the page color — same device the city labels use, still no box. */
-  text-shadow: var(--label-halo), var(--label-halo);
-}
-
-@media (max-width: 767px) {
-  .srx-desc { max-width: 160px; font-size: 11.5px; }
-  .srx-text { max-width: 160px; }
-}
-
-/* ── Short viewports (landscape phones): compress, never scroll ──────── */
-@media (max-height: 540px) {
-  .sr-features { display: none; }
-  .sr-text { gap: 6px; }
-  .sr-text .sr-name { font-size: clamp(22px, 4.2vh, 34px); }
-  .sr-numeral { font-size: clamp(120px, 36vh, 220px); }
-  .sr-hint { inset-block-end: 96px; }
-  .sr-explode { inset-block-end: 88px; }
-  .sr-gesture { inset-block: 56px 88px; }
-  .sr-strip { padding-block: 2px 0; }
-  .sr-tab { padding-block: 10px; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .sr-text-in,
-  .sr-text-out { animation: none; }
-  .sr-text-out { display: none; }
-  .sr-poster { transition: none; }
-}
-
-
-/* ── Products · DETAIL on phones (<=820px) ───────────────────────────
-   Stacked and borderless, replacing the single tall glass card that used
-   to fill the screen and bury the model (measured: 71-111% of the
-   viewport, covering 83-100% of the model on every non-explodable
-   product).
-
-   Structure — the pin is a DIRECT child of the page, so its sticky
-   scope is the whole route and the model never stops being on screen:
-
-     .detail-pin      sticky, top:0, for the entire page
-        .product-stage   RESERVED model band, transparent -> the clipped
-                         canvas shows through. Sized in svh so an iOS
-                         toolbar sliding cannot change it.
-        .detail-lede     OPAQUE strip (page background, no border, no
-                         radius, no shadow) carrying the back link,
-                         kicker, name and tag. Pinned with the band, so
-                         it never travels up into the fixed brand mark.
-     .explode-track   explodable only; wraps the runway the explode is
-                      scrubbed across. Its extent from the document top
-                      is what attachProductScroll maps scroll onto.
-     .detail-flow     the spec flow — plain text, hairlines, no tiles.
-                      This is what scrolls; it passes BEHIND the clipped
-                      canvas (see the layering below) and so can never
-                      appear over the model.                                */
-
-@media (max-width: 820px) {
-  .page-detail-phone {
-    padding-bottom: calc(40px + env(safe-area-inset-bottom));
-  }
-
-
-  /* One band height, used by the band box AND by the canvas clip below;
-     they must not drift apart or the model gets cropped or the flow
-     shows through. */
-  body:has(.page-detail-phone) {
-    --band-h: 46svh;
-  }
-
-  /* Layering, bottom to top, on this route only:
-       .detail-flow (1)  the spec text, which scrolls
-       .stage       (5)  the canvas, CLIPPED to the band
-       .detail-pin  (6)  the band's own furniture + the opaque lede
-     The canvas sitting ABOVE the flow is what keeps the model clear: the
-     flow scrolls up and is hidden by the canvas before it can reach the
-     band, which a transparent band could never do on its own. `main`
-     must drop its stacking context for this to be expressible at all —
-     with z-index:10 on main, nothing outside it can order between its
-     children. */
-  body:has(.page-detail-phone) main {
-    z-index: auto;
-  }
-  body:has(.page-detail-phone) .stage {
-    z-index: 5;
-    /* --band-bottom is published by ProductDetail from the band's real
-       rect, because the pin stops being sticky when the footer arrives.
-       The static fallback is the resting case, so first paint is right
-       before any scroll handler has run. */
-    clip-path: inset(0 0 calc(100% - var(--band-bottom, var(--band-h))) 0);
-    /* …and dissolve rather than being sliced as the band leaves. */
-    opacity: var(--stage-dim, 1);
-  }
-  .page-detail-phone .detail-flow {
-    position: relative;
-    z-index: 1;
-  }
-  .detail-pin {
-    position: sticky;
-    top: 0;
-    z-index: 6;
-  }
-
-  /* The band the model is framed into. The .detail-pin wrapper owns the
-     stickiness; this stays RELATIVE so it is the containing block for the
-     grab surface and the cue. (As `static` they resolved against the pin
-     instead and the grab overlay swallowed the back link's taps.) */
-  .page-detail-phone .product-stage {
-    position: relative;
-    display: block;
-    min-height: 0;
-    height: var(--band-h);
-    padding: 0;
-  }
-
-  /* One-finger rotate lives here and ONLY here — the lede and the spec
-     flow keep default touch behaviour so vertical swipes still scroll. */
-  .detail-grab {
-    position: absolute;
-    inset: calc(46px + env(safe-area-inset-top)) 0 0 0;
-    touch-action: none;
-    cursor: grab;
-  }
-  .detail-grab:active {
-    cursor: grabbing;
-  }
-
-  /* Re-shown for this layout: the blanket phone rule hides .scroll-cue
-     because it used to collide with the bottom tab bar, but here it sits
-     inside the model band with room to spare — and it is the only hint
-     that scrolling takes the device apart. */
-  .page-detail-phone .scroll-cue {
-    display: grid;
-    top: auto;
-    bottom: 6px;
-    gap: 3px;
-  }
-  /* Only the compact mark fits the gap between the model and the band's
-     edge (~70px). The full sentence wraps to two lines at phone widths —
-     in English it climbed over the device — so the band keeps the mono
-     "SCROLL" and its line, and the sentence stays a desktop affordance. */
-  .page-detail-phone .scroll-cue > span:not(.mono):not(.cue-line) {
-    display: none;
-  }
-  /* The cue sits over the contact shadow, not over paper, so the --dim
-     teal it inherits measured 3.99:1 there in the light theme. The
-     stronger ink reads 6.3:1 against the same sampled pixels and is the
-     only colour change the phone cue needs — dark already measures
-     12.5:1 and is left alone. */
-  .page-detail-phone .scroll-cue .mono {
-    color: var(--heading);
-  }
-  .page-detail-phone .cue-line {
-    height: 20px;
-  }
-
-  .detail-lede {
-    background: var(--bg);
-    padding: 8px 16px 12px;
-    display: grid;
-    gap: 3px;
-  }
-  .detail-lede .back-link {
-    margin-bottom: 2px;
-  }
-  .page-detail-phone .detail-name {
-    margin-top: 2px;
-    font-size: clamp(22px, 6vw, 30px);
-    line-height: 1.25;
-  }
-  /* The stacked layout owns this heading's size. Now that it is an <h1>,
-     the English pin above (0,2,2) would otherwise outrank the stacked rule
-     (0,2,0) and shrink the name here (measured: 30px -> 20px at 768x1024).
-     Same values, enough specificity to keep them. */
-  html[lang="en"] .page-detail-phone h1.detail-name {
-    font-size: clamp(22px, 6vw, 30px);
-    line-height: 1.25;
-  }
-  .page-detail-phone .product-tag {
-    font-size: 11px;
-  }
-
-  /* The pin owns the top of the screen for the whole route, so the flow
-     is what scrolls. Its bottom padding is the fixed nav's room plus the
-     home-indicator inset — without it the last spec row can never be
-     scrolled clear of the nav. */
-  .detail-flow {
-    padding: 18px 16px calc(96px + env(safe-area-inset-bottom));
-    display: grid;
-    gap: 16px;
-  }
-  .page-detail-phone .lead {
-    margin-top: 0;
-    font-size: 14px;
-    line-height: 1.85;
-  }
-
-  /* Specs as a clean text list: hairline rows, no tiles, no chips-as-pills. */
-  .page-detail-phone .spec-title {
-    margin: 0;
-    padding-bottom: 6px;
-    border-bottom: 1px solid var(--line);
-  }
-  .page-detail-phone .spec-list {
-    display: grid;
-    gap: 0;
-  }
-  /* The phone row has no surface any more (see the background reset
-     below), so it must ALSO give back the on-surface ink slots .spec-row
-     rebinds for the desktop glass panel. Without this the description
-     keeps --text-on-surface — near-white — and in the light theme it
-     renders white-on-paper, i.e. invisible. `inherit` rather than fixed
-     values so both themes stay correct from the page tokens. */
-  .page-detail-phone .spec-row {
-    --ink: inherit;
-    --heading: inherit;
-    --dim: inherit;
-    --faint: inherit;
-    --cta: inherit;
-    --emerald-bright: inherit;
-    --ice: inherit;
-    --signal: inherit;
-    --line: inherit;
-    --border: inherit;
-    --err: inherit;
-    --focus: inherit;
-    --accent-rgb: inherit;
-    --scrollbar: inherit;
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 2px 12px;
-    align-items: baseline;
-    padding: 11px 0;
-    border: 0;
-    border-bottom: 1px solid var(--line);
-    background: none;
-    box-shadow: none;
-    border-radius: 0;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-  .page-detail-phone .spec-tag {
-    grid-column: 1;
-    font-size: 9.5px;
-  }
-  .page-detail-phone .spec-spec {
-    grid-column: 2;
-    grid-row: 1;
-    font-size: 11px;
-    text-align: end;
-  }
-  .page-detail-phone .spec-desc {
-    grid-column: 1 / -1;
-    font-size: 14px;
-    line-height: 1.7;
-  }
-  .page-detail-phone .chips {
-    gap: 6px;
-  }
-  .page-detail-phone .chip {
-    border: 0;
-    background: none;
-    box-shadow: none;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    padding: 0;
-    font-size: 12.5px;
-    color: var(--dim);
-  }
-  .page-detail-phone .chip + .chip::before {
-    content: "·";
-    margin-inline-end: 6px;
-    color: var(--faint);
-  }
-  .page-detail-phone .cta-row {
-    margin-top: 2px;
-    gap: 10px;
-  }
-  .page-detail-phone .btn {
-    min-height: 44px;
-    display: inline-flex;
-    align-items: center;
-  }
-  .page-detail-phone .back-link {
-    min-height: 44px;
-    display: inline-flex;
-    align-items: center;
-  }
-
-  /* Explode travel on phones. Shorter than the desktop runway because a
-     phone viewport is tall relative to its width, so the same svh count
-     is far more finger travel. */
-  .page-detail-phone .explode-runway {
-    height: 170svh;
-  }
-
-}
-
-@media (max-width: 820px) and (prefers-reduced-motion: reduce) {
-  /* No runway under reduced motion (ProductDetail renders none), and the
-     stage fade becomes a hard switch rather than a ramp. */
-  .page-detail-phone .explode-runway {
-    display: none;
-  }
-}
-
-/* ── Products · detail: one product on its own ────────────────────────── */
-
-.back-link {
-  justify-self: start;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--cta);
-  text-decoration: none;
-}
-.back-link:hover { text-decoration: underline; }
-.back-link:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 3px;
-  border-radius: 6px;
-}
-/* The glyph is directional: mirror it rather than shipping two strings. */
-html[dir="rtl"] .back-arrow { scale: -1 1; }
-
-.detail-name {
-  margin-top: 10px;
-  font-size: clamp(22px, 1.5vw + 1.3svh, 34px);
-  line-height: 1.2;
+.pp-stop-title {
+  font-size: 16px;
   font-weight: 700;
   color: var(--heading);
 }
-/* Opening the view moves focus here so the product name is announced.
-   The heading is a screen-reader landing point, not something you can
-   act on, so it never paints a ring — Chrome otherwise matches
-   :focus-visible on a programmatically focused tabindex="-1" element and
-   a mouse click would leave a box around the title. */
-.detail-name:focus,
-.detail-name:focus-visible {
+.pp-stop-desc {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--dim);
+}
+
+/* ── §3's device pills (V3) ────────────────────────────────────────────── */
+.v3-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 2px 0 6px;
+}
+.v3-tab {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 5px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-edge);
+  font-size: 12.5px;
+  text-decoration: none;
+  color: var(--dim);
+}
+.v3-tab.is-active {
+  color: var(--heading);
+  border-color: color-mix(in srgb, var(--signal) 55%, transparent);
+  background: color-mix(in srgb, var(--signal) 12%, transparent);
+}
+a.v3-tab:hover,
+a.v3-tab:focus-visible {
+  color: var(--ink);
+  border-color: var(--signal);
   outline: none;
 }
 
-/* The teardown's spec table, after the runway. A readable centred column:
-   by this point the device is fully exploded behind, and the specs are
-   the thing being read. */
-.detail-specs {
-  padding: clamp(30px, 8svh, 90px) 4vw clamp(30px, 6svh, 70px);
-}
-.specs-block {
-  max-width: min(92vw, 680px);
-  margin-inline: auto;
-  padding: clamp(20px, 2.6svh, 32px) clamp(20px, 2vw, 34px);
-  display: grid;
-  gap: 0;
-}
-
-.product-tag {
-  margin-top: 4px;
-  font-size: 11px;
-  color: var(--faint);
-  text-align: start;
-}
-
-.spec-title {
-  margin-top: 20px;
+/* ── §4's step card (V2) ───────────────────────────────────────────────
+   Re-keyed per band, so this animation plays as the text crossfades; the
+   progress rail fills by class. Everything spatial is CSS. */
+.pair-step {
+  margin-top: 14px;
   padding-top: 14px;
-  border-top: 1px dashed var(--line);
-  font-size: 13.5px;
-  font-weight: 700;
-  color: var(--heading);
-}
-.spec-list {
-  list-style: none;
-  margin-top: 10px;
+  border-top: 1px solid var(--line);
   display: grid;
-  gap: 8px;
+  gap: 7px;
+  animation: pair-step-in 0.32s ease both;
+  min-height: 104px;
+  align-content: start;
 }
-.spec-row {
-  display: grid;
-  gap: 2px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-inline-start: 3px solid var(--signal);
-  border-radius: 12px;
-  background: var(--tile-bg);
+@keyframes pair-step-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
 }
-/* Floors: 11px for small mono, 14px for body. These three sat at 9.5 /
-   12.5 / 8.5 — the detail view is where the specs are actually read, so
-   they come up to the floor rather than down. */
-.spec-tag {
+.pair-step-kicker {
   font-size: 11px;
   letter-spacing: 0.16em;
   color: var(--emerald-bright);
-  text-align: start;
 }
-/* Must name its own colour: .spec-row rebinds --ink for the surface but
-   declares no `color`, so without this the description inherits the PAGE
-   ink — which in the light theme is the same teal as the row's own
-   background, rendering the text invisible. */
-.spec-desc {
-  font-size: 14px;
-  line-height: 1.6;
-  color: var(--ink);
+.pair-step-title {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--heading);
 }
-html[lang="en"] .spec-desc { line-height: 1.5; }
-.spec-spec {
-  font-size: 11px;
-  letter-spacing: 0.12em;
+.pair-step-sub {
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
   color: var(--faint);
-  text-align: start;
+}
+.pair-progress {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+.pair-progress span {
+  flex: 1 1 auto;
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--signal) 18%, transparent);
+  transition: background-color 0.3s ease;
+}
+.pair-progress span.on {
+  background: var(--signal);
+}
+
+/* ── The section rail ──────────────────────────────────────────────────
+   Fixed at the START edge (so it mirrors with the locale), vertically
+   centred, 44px hit areas, active state from an IntersectionObserver —
+   it never reads or writes scroll. */
+/* At the inline-END edge — the OUTER edge of the model half, which is
+   clear in both locales (the copy panel owns the inline-start side, and
+   the camera rig centres the model inside its own half). Logical
+   properties, so it mirrors with the locale for free. */
+.pp-rail {
+  position: fixed;
+  inset-inline-end: clamp(8px, 1.6vw, 22px);
+  justify-items: start;
+  inset-block: 0;
+  margin-block: auto;
+  height: fit-content;
+  z-index: 12;
+  display: grid;
+  gap: 2px;
+  pointer-events: auto;
+}
+/* A two-column grid, not a flex row: every item's dot then lands on the
+   SAME vertical line whatever its label's length (a flex row with
+   row-reverse staggered them — measured). */
+.pp-rail-item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  justify-items: start;
+  gap: 10px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 8px;
+  border-radius: 10px;
+  text-decoration: none;
+  color: var(--faint);
+  font-size: 12px;
+  opacity: 0.72;
+  transition: opacity 0.25s ease, color 0.25s ease;
+}
+.pp-rail-item:hover,
+.pp-rail-item:focus-visible {
+  opacity: 1;
+  color: var(--ink);
+  outline: none;
+}
+.pp-rail-item:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.pp-rail-item.is-active {
+  opacity: 1;
+  color: var(--heading);
+}
+.pp-rail-dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--signal) 50%, transparent);
+  transition: background-color 0.25s ease, border-color 0.25s ease;
+}
+.pp-rail-item.is-active .pp-rail-dot {
+  background: var(--signal);
+  border-color: var(--signal);
+}
+.pp-rail-label {
+  max-width: 15ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 1200px) {
+  .pp-rail-label {
+    max-width: 9ch;
+  }
+}
+@media (max-width: 1023px) {
+  /* Dots only — the labels would crowd the panel. */
+  .pp-rail-label {
+    display: none;
+  }
+}
+
+/* ── FLAT: reduced motion / no WebGL ───────────────────────────────────
+   No pinning, no runways, no canvas — every product as its baked poster
+   beside its card. */
+.pp-flat {
+  display: grid;
+  gap: clamp(32px, 6lvh, 72px);
+  background: var(--bg);
+}
+.pp-flat-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(20px, 4vw, 56px);
+  align-items: center;
+  padding-inline: 6vw;
+}
+.pp-flat-poster {
+  width: 100%;
+  max-width: 520px;
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  box-shadow: var(--tile-shadow);
+}
+.pp-flat .pp-panel,
+.pp-flat .pp-card {
+  position: static;
+  height: auto;
+  margin: 0;
+  width: auto;
+}
+
+/* ── Phones (≤820px) ───────────────────────────────────────────────────
+   The panel docks to the bottom as an opaque sheet (so flowing copy can
+   never reach the transparent stage above it), the drag surface takes the
+   upper half, and the rail is hidden — a fixed rail would sit over both
+   the stage and the bottom tab bar. */
+@media (max-width: 820px) {
+  .pp-rail {
+    display: none;
+  }
+  .stage-grab {
+    inset-inline: 0;
+    inset-block: 0 46%;
+    inline-size: auto;
+  }
+  .stage-band {
+    align-content: start;
+  }
+  .stage-cue {
+    margin-top: clamp(12px, 4lvh, 40px);
+    margin-bottom: 0;
+  }
+  /* A BOTTOM sheet, done with a sticky TOP OFFSET rather than
+     `bottom: 0`. The panel's flow position is the band's top (the
+     -100lvh margin), so it is always ABOVE the viewport once the section
+     is pinned — and sticky-bottom only holds an element that would
+     otherwise fall BELOW the viewport, so it simply scrolled away
+     (measured: §4's panel vanished entirely, §3's rode the nav).
+     Offsetting the top by 54lvh parks its 46lvh box against the
+     viewport's foot and leaves the upper 54lvh for the model, where the
+     phone camera rig already puts it. */
+  .pp-panel {
+    width: auto;
+    margin-inline: 0;
+    margin-top: -100lvh;
+    /* Stops 76px short of the viewport foot — the bottom tab bar lives
+       there and would otherwise sit over the sheet's last lines. */
+    height: calc(50lvh - 76px);
+    top: 50lvh;
+    align-content: stretch;
+    justify-items: stretch;
+  }
+  .pp-sheet {
+    height: 100%;
+    align-content: start;
+    border-radius: 18px 18px 0 0;
+    padding: 14px 16px calc(12px + env(safe-area-inset-bottom));
+    overflow: hidden;
+    /* Opaque enough that the spec flow can never read through it onto the
+       transparent stage above. */
+    background: var(--panel-grad-block), var(--bg);
+  }
+  .pp-panel-process {
+    width: auto;
+  }
+  .pp-heading {
+    font-size: 19px;
+  }
+  .pp-name {
+    font-size: 21px;
+  }
+  .pp-lead,
+  .pp-features {
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .pp-stops {
+    gap: 8px;
+  }
+  /* §2 carries the most in its sheet (a heading plus four stops), so its
+     heading runs a size down on phones — without it stop 04's sentence
+     was clipped by the sheet's own overflow. */
+  [data-section="process"] .pp-heading {
+    font-size: 17px;
+    line-height: 1.3;
+  }
+  .pp-stop-desc {
+    font-size: 12px;
+  }
+  .pair-step {
+    min-height: 86px;
+    margin-top: 10px;
+    padding-top: 10px;
+  }
+  /* A phone sheet cannot carry a section heading, a step card AND a full
+     product card — measured: §4 clipped its last two feature lines. The
+     step card IS the narration there, so the product card keeps only its
+     name and its CTA. */
+  [data-section="inside"] .pp-swap .kicker,
+  [data-section="inside"] .pp-swap .pp-tag,
+  [data-section="inside"] .pp-swap .pp-lead,
+  [data-section="inside"] .pp-swap .pp-features {
+    display: none;
+  }
+  [data-section="inside"] .pp-name {
+    font-size: 17px;
+  }
+  /* §2's four stops: every dot stays (the line is the point), but only
+     the CURRENT stop spends height on its sentence. Keying this on
+     `.is-on` showed every stop reached so far, and by stop 03 the sheet
+     had pushed 03 and 04 out of its own overflow — measured in the phone
+     frames. */
+  .pp-stop-desc {
+    display: none;
+  }
+  .pp-stop.is-current .pp-stop-desc {
+    display: block;
+  }
+  .pp-flat-row {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ── Support: FAQ ─────────────────────────────────────────────────────── */
@@ -2735,6 +2308,15 @@ a:focus-visible {
 /* ── Touch ergonomics — ANY coarse-pointer device ─────────────────────── */
 
 @media (pointer: coarse) {
+  /* Gate 10 controls: the V3 sibling pills and the pair's sibling link
+     grow to the 44px floor under a finger. */
+  .v3-tab {
+    min-height: 44px;
+  }
+  .pair-sibling-tag {
+    padding: 14px 16px;
+  }
+
   .theme-toggle,
   .lang-toggle {
     width: 46px;
@@ -2747,16 +2329,10 @@ a:focus-visible {
   .contact-item,
   .nav-link,
   .btn,
-  .sr-tab,
-  .sr-link,
-  .sr-explode,
+  .v3-tab,
+  .pp-rail-item,
   .faq summary {
     touch-action: manipulation;
-  }
-  /* 44px tap floor without inflating the pill on desktop. */
-  .sr-explode {
-    min-height: 44px;
-    padding-inline: 20px;
   }
   .theme-toggle:hover,
   .lang-toggle:hover,
@@ -2775,8 +2351,7 @@ a:focus-visible {
   .nav-link { font-size: 12.5px; padding: 8px 11px; }
   .copy-block { padding: 26px 28px; }
   .hero-block { padding: 22px 24px; }
-  .home-hero,
-  .product-stage { padding-top: 150px; }
+  .home-hero { padding-top: 150px; }
   .page-doc { padding-top: 170px; }
 }
 
@@ -2859,75 +2434,13 @@ a:focus-visible {
     border-radius: 18px;
   }
 
-  .product-stage {
-    align-items: flex-end;
-    padding: 76px 16px 96px;
-  }
 
-
-  /* Showroom on phones: model owns the upper half (the mobile camera rig
-     already parks the scene up there), the text docks below it, and the
-     strip rides just above the bottom tab bar. Still zero scrolling. */
-  .sr-numeral {
-    inset-block-end: auto;
-    inset-block-start: calc(44px + env(safe-area-inset-top));
-    font-size: clamp(120px, 38vw, 200px);
-  }
-  .sr-poster {
-    inset-inline: 0;
-    margin-inline: auto;
-    top: calc(60px + env(safe-area-inset-top));
-    translate: 0 0;
-    width: min(78vw, 420px);
-  }
-  .sr-gesture {
-    inset-block: calc(56px + env(safe-area-inset-top)) 46%;
-    width: 100%;
-  }
-  .sr-hint {
-    inset-block-end: auto;
-    inset-block-start: 50svh;
-    inset-inline-end: 16px;
-  }
-  .sr-explode {
-    inset-block-end: auto;
-    inset-block-start: calc(50svh - 12px);
-    inset-inline: 16px auto;
-  }
-  .sr-text {
-    inset-inline: 16px;
-    top: auto;
-    translate: 0 0;
-    inset-block-end: calc(148px + env(safe-area-inset-bottom));
-    width: auto;
-    gap: 6px;
-  }
-  .sr-text-in { animation-name: sr-in-m; }
-  .sr-text-out { animation-name: sr-out-m; }
-  .sr-text .sr-name { font-size: clamp(24px, 6.4vw, 32px); }
-  .sr-features li { font-size: 14px; line-height: 1.7; }
-  .sr-ctas { margin-top: 8px; gap: 4px 22px; }
-  .sr-strip {
-    inset-block-end: calc(84px + env(safe-area-inset-bottom));
-    justify-content: flex-start;
-    border-top-width: 1px;
-  }
-
-  .detail-specs { padding: 28px 16px calc(96px + env(safe-area-inset-bottom)); }
   .specs-block {
     max-width: 100%;
     padding: 18px 16px 20px;
     border-radius: 18px;
   }
 
-  .product-fallback {
-    inset-inline-end: auto;
-    inset-inline: 0;
-    top: 104px;
-    translate: 0 0;
-    margin-inline: auto;
-    width: min(76vw, 340px);
-  }
 
   .page-doc {
     padding: 108px 16px 20px;
@@ -2987,9 +2500,12 @@ a:focus-visible {
   .copy-block::before,
   .glass-card::before { animation: none; }
   .scroll-cue { display: none; }
-  /* A live OS toggle collapses the explode runway immediately — the JS
-     side re-renders without it on the next visit anyway. */
-  .explode-runway { display: none; }
+  /* A live OS toggle collapses the products page's scroll travel at once
+     — the JS side re-renders the flat (poster) page on the next visit
+     anyway, and until then nothing pins. */
+  .pp-track { height: auto !important; }
+  .stage-band,
+  .pp-panel { position: static; height: auto; margin-top: 0; }
   .reveal { opacity: 1 !important; transform: none !important; visibility: visible !important; }
   .reveal,
   body,
@@ -3155,11 +2671,11 @@ html[lang="en"] .home-band h1 {
 /* ── The rotate surface ──────────────────────────────────────────────
    Positioned and sized every frame from the emblem's own projected box, so
    it covers the mark and nothing else. `main` is `pointer-events: none`,
-   so this opts back in — the same thing `.detail-grab` does on the product
+   so this opts back in — the same thing `.stage-grab` does on the product
    page.
 
    `touch-action: pan-y` is the load-bearing line, and the one real
-   departure from `.sr-gesture`/`.detail-grab` (both `none`): those live on
+   departure from `.stage-grab` (`pan-y`): that lives on
    pages that do not scroll under the finger, this one does not. `pan-y`
    hands vertical gestures to the browser as page scrolling — we receive
    `pointercancel` and drop the velocity — while horizontal drags stay
@@ -3185,8 +2701,12 @@ html[lang="en"] .home-band h1 {
    where white is 1.76:1 and `--dim` is worse. A flat plate fixes that with
    a plain background-color — no backdrop-filter, nothing that samples the
    video. */
+/* FIXED for the same reason as the cue: it labels the fixed mark, so as a
+   child of the band it walked up over it. Sits between the mark's base and
+   the cue. */
 .hero-hint {
-  position: absolute;
+  position: fixed;
+  z-index: 12;
   inset-block-end: clamp(96px, 13lvh, 150px);
   inset-inline: 0;
   margin: 0 auto;
@@ -3209,6 +2729,106 @@ html[lang="en"] .home-band h1 {
 }
 .band-copy h1 {
   text-wrap: balance;
+}
+
+/* ── The showcase track (Gate 9) ─────────────────────────────────────────
+   Band + runway. The wrapper is layout-neutral — the band keeps its own
+   100lvh box — and exists so ONE element's height is both scroll films'
+   boundary: heroScroll runs across it, homeScroll starts at its end. */
+.hero-track {
+  display: block;
+}
+/* Pure scroll travel. Height is inline (HERO_SHOW, the one tuning block);
+   nothing is ever painted here — the fixed canvas behind plays the
+   sequence. */
+.hero-runway {
+  width: 100%;
+  pointer-events: none;
+}
+
+/* The sequence's feature card. FIXED and transform-free BY DESIGN: the
+   only property JS ever writes is opacity (plus the matching visibility),
+   so there is nothing the compositor could desync — the Gate 5 rule, made
+   structural. Centered with inset+margin instead of a translate so even
+   its CSS carries no transform and the harness can assert `none`.
+   Hardcoded dark-plate colors like .hero-hint: the video behind it is a
+   dark room in BOTH themes. z-index 0 keeps it UNDER the curtain
+   (.home-intro, z-index 1), which therefore slides over it natively. */
+.hero-card {
+  position: fixed;
+  z-index: 0;
+  inset-block: 0;
+  margin-block: auto;
+  height: fit-content;
+  inset-inline-start: clamp(18px, 6vw, 110px);
+  width: min(400px, 38vw);
+  padding: 22px 24px;
+  border-radius: 16px;
+  /* α 0.88: even over a pure-white video region the blended plate stays
+     ≤ 0.133 luminance, so #f0f6f4 text holds ≥ 5.1:1 — no measurement of
+     the clip required for the card to be safe on every frame. */
+  background: rgba(4, 12, 14, 0.88);
+  border: 1px solid rgba(63, 217, 127, 0.3);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+  color: #f0f6f4;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+}
+.hero-card-eyebrow {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  letter-spacing: 0.14em;
+  color: #7fe3ac;
+}
+.hero-card-title {
+  margin: 0 0 12px;
+  font-size: clamp(19px, 2.3lvh, 26px);
+  font-weight: 700;
+  line-height: 1.3;
+}
+.hero-card-bullets {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 9px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: rgba(240, 246, 244, 0.88);
+}
+.hero-card-bullets li {
+  position: relative;
+  padding-inline-start: 18px;
+}
+.hero-card-bullets li::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0.52em;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--signal, #3fd97f);
+}
+@media (max-width: 820px) {
+  .hero-card {
+    inset-block: auto;
+    /* Above the phone's bottom tab bar (~64px) plus breathing room. */
+    inset-block-end: calc(88px + env(safe-area-inset-bottom, 0px));
+    inset-inline: 14px;
+    margin-block: 0;
+    width: auto;
+    padding: 16px 18px;
+  }
+  .hero-card-title {
+    font-size: 17px;
+    margin-bottom: 8px;
+  }
+  .hero-card-bullets {
+    font-size: 12.5px;
+    gap: 6px;
+  }
 }
 
 /* The cut to the themed page. Crisp on purpose: a fade through the mid-greys
@@ -3245,19 +2865,44 @@ html[lang="en"] .home-band h1 {
      edge into Act 2 is invisible. */
   background: var(--bg);
   min-height: calc(100lvh + var(--curtain-extra));
-  border-top: 1px solid rgba(63, 217, 127, 0.22);
+  /* A lifted edge, not a cut. The hairline is the signal green at low
+     alpha; the corners round at the top only, because only the top is ever
+     a leading edge. */
+  border-top: 1px solid rgba(63, 217, 127, 0.38);
+  border-start-start-radius: 28px;
+  border-start-end-radius: 28px;
   /* lvh, not svh: an iOS toolbar must not resize the sheet mid-scroll. */
   padding: clamp(40px, 7lvh, 76px) 4vw clamp(32px, 6lvh, 64px);
   display: grid;
-  /* Centred in the SHEET, not in the first screenful. The sheet is taller
-     than the viewport on purpose, and the window in which it fully covers
-     is its middle — so centring here is what puts the copy mid-screen at
-     exactly the moment the curtain is doing its job. `start` left the
-     covering frame completely blank. */
-  align-content: center;
+  /* TOP-aligned, so the first thing that rises over the hero is content.
+     Centring it in a sheet that is deliberately taller than the viewport
+     put the copy in the middle of the SHEET, which meant the leading 543px
+     — 60% of the viewport — arrived empty and read as a bug. */
+  align-content: start;
   justify-items: center;
   gap: 20px;
   text-align: center;
+}
+
+/* The glow above the leading edge. A child of the sheet parked just
+   outside its own top, so it travels with the sheet natively on the
+   compositor — the hero darkens as the curtain approaches, with no JS and
+   nothing that samples what is behind it (no backdrop-filter, no filter,
+   no mix-blend-mode). */
+.home-intro::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: clamp(120px, 20lvh, 220px);
+  pointer-events: none;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0));
+}
+
+/* Act 2's header, now living in the sheet's lower half — the part that
+   exists so the hero can be swapped out unseen. */
+.home-intro .map-intro {
+  margin-block-start: clamp(32px, 7lvh, 96px);
 }
 
 /* The sentinels. Zero-size and invisible; their only job is to be
@@ -3329,4 +2974,300 @@ body[data-hero-band] .hud-brand-name {
   .hero-plate { will-change: auto; }
   /* The rotate surface still works; only the inertia, the idle sway and
      the eased return home are dropped (see HeroLogo3D). */
+}
+
+/* ── Home Act 3: the connected-bus tour (Gate 12) ──────────────────────
+   Compositor-safe by construction: the pin is `position: sticky` (native
+   scroll), the card and rail inside it have NO transform and are never
+   written per frame — only their CONTENT changes, on the eight stop
+   crossings. The card is a solid panel (no backdrop-filter: a blur over
+   an animating canvas re-rasterises every frame, the iGPU's worst case).
+   Runway height: inline lvh fallback, px-snapped by fleetTour.measure(). */
+.home-fleet {
+  position: relative;
+}
+.fleet-head {
+  max-width: min(44vw, 560px);
+  margin-inline-start: clamp(64px, 8vw, 150px);
+  padding-block: 18lvh 8lvh;
+}
+.fleet-head h2 { color: var(--heading); }
+.fleet-runway {
+  position: relative;
+}
+.fleet-pin {
+  position: sticky;
+  top: 0;
+  height: 100lvh;
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  padding-inline-start: clamp(64px, 8vw, 150px);
+  padding-bottom: 76px; /* the rail's lane */
+  pointer-events: none;
+}
+.fleet-card {
+  display: grid;
+  gap: 10px;
+  width: min(36vw, 460px);
+  padding: 22px 24px;
+  border-radius: 20px;
+  border: 1px solid var(--glass-edge);
+  background: var(--panel-grad-inline), var(--bg);
+  box-shadow: var(--panel-shadow);
+  pointer-events: auto;
+}
+.fleet-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 10.5px;
+}
+.fleet-count { color: var(--signal); }
+.fleet-tag { color: var(--emerald-bright); }
+.fleet-title {
+  margin: 0;
+  font-size: clamp(19px, 2vw, 27px);
+  line-height: 1.3;
+  font-weight: 700;
+  color: var(--heading);
+}
+.fleet-body {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--dim);
+}
+/* The illustrative-values block: a dashed frame + an outlined badge +
+   the note, and values in a plain weight with a dotted underline — read
+   as an example sheet, never as a live instrument (no dot, no clock). */
+.fleet-sample {
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  padding: 10px 12px 6px;
+}
+.fleet-sample-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--dim);
+}
+.fleet-sample-tag {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 9.5px;
+  color: var(--ink);
+}
+.fleet-rows {
+  display: grid;
+  margin: 6px 0 0;
+}
+.fleet-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.fleet-row dt { color: var(--dim); }
+.fleet-row dd {
+  margin: 0;
+  color: var(--ink);
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+}
+.fleet-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 4px 0 0;
+}
+.fleet-links .btn { min-height: 44px; }
+
+/* The stop rail: eight 44px buttons along the pin's foot. On the page's
+   own ground, so it carries a near-opaque backing of the canvas colour
+   (the grid floor runs under it). */
+.fleet-rail {
+  position: absolute;
+  inset-inline: clamp(64px, 8vw, 150px);
+  bottom: clamp(14px, 3lvh, 32px);
+  padding: 4px 10px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  pointer-events: auto;
+}
+.fleet-rail ol {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Compact rail (phone layout, chosen in JS): ‹ 03 / 08 [strip] ›. Only
+   the two step buttons are interactive, each a full 44×44. */
+.fleet-rail.is-compact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+}
+.fleet-step {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: none;
+  color: var(--heading);
+  font: inherit;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+.fleet-step:disabled { opacity: 0.35; cursor: default; }
+.fleet-step:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.fleet-rail-count {
+  flex: none;
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--heading);
+}
+.fleet-strip {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 4px;
+}
+.fleet-strip .fleet-rail-bar.is-on { background: var(--signal); }
+.fleet-rail-btn {
+  display: grid;
+  align-content: start;
+  gap: 7px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 0 4px;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.35;
+  text-align: start;
+  cursor: pointer;
+}
+.fleet-rail-bar {
+  display: block;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--line);
+}
+.fleet-rail-btn.is-done .fleet-rail-bar,
+.fleet-rail-btn.is-active .fleet-rail-bar { background: var(--signal); }
+.fleet-rail-btn.is-active { color: var(--heading); font-weight: 600; }
+.fleet-rail-btn:hover { color: var(--heading); }
+.fleet-rail-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Static fallback (reduced motion / failed GL): the WHOLE section is an
+   opaque band (head included), so neither the drawing nor the heading
+   ever sits over the map that stays staged behind it. */
+.home-fleet.is-static { background: var(--bg); }
+.fleet-static {
+  display: grid;
+  gap: 22px;
+  padding: 0 clamp(20px, 7vw, 110px) 8vh;
+  background: var(--bg);
+  pointer-events: auto;
+}
+.fleet-svg {
+  width: min(100%, 760px);
+  margin-inline: auto;
+  color: var(--heading);
+}
+.fleet-svg-body {
+  stroke: currentColor;
+  stroke-width: 0.025;
+}
+.fleet-svg-ground { stroke-opacity: 0.4; }
+.fleet-svg-marker line {
+  stroke: currentColor;
+  stroke-width: 0.015;
+}
+.fleet-svg-marker circle { fill: var(--btn-bg); }
+.fleet-svg-marker text {
+  fill: var(--btn-ink);
+  font-family: var(--mono);
+  font-size: 0.17px;
+  font-weight: 600;
+}
+.fleet-static-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fleet-card-static { width: auto; }
+
+/* Phones: the bus owns the upper half (the phone camera tilt), the card
+   is a compact sheet above the rail, the rail above the bottom tab bar.
+   One sentence of body (clamped), two sample rows; the badge + note
+   stay. */
+@media (max-width: 767px) {
+  .fleet-head {
+    max-width: none;
+    margin-inline: 0;
+    padding: 14lvh 18px 6lvh;
+  }
+  .fleet-pin {
+    align-content: end;
+    justify-items: stretch;
+    padding: 0 10px calc(152px + env(safe-area-inset-bottom));
+  }
+  .fleet-card {
+    width: auto;
+    gap: 7px;
+    padding: 14px 16px;
+    border-radius: 18px;
+  }
+  .fleet-title { font-size: 18px; }
+  .fleet-body {
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  /* Compact sheet only — the static cards (reduced motion) keep every
+     word and every row. */
+  .fleet-pin .fleet-body {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .fleet-pin .fleet-row:nth-child(3) { display: none; }
+  .fleet-row { font-size: 12.5px; padding: 4px 0; }
+  .fleet-sample-head { font-size: 10.5px; }
+  .fleet-links .btn { padding: 8px 14px; font-size: 12.5px; }
+  .fleet-rail {
+    inset-inline: 10px;
+    /* Clears the bottom tab bar in BOTH locales — the EN labels wrap the
+       bar taller (measured nav top 757 of 844 vs AR's lower). */
+    bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+  .fleet-static { padding: 0 16px 120px; }
 }

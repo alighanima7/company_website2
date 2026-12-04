@@ -25,19 +25,16 @@ import { logEvent } from "../perf/timeline";
 const PRELOAD: Partial<Record<ProductId, () => void>> = {
   tracker: preloadTracker,
   fmc130: () => {
-    preloadFmc("fmc130");
+    preloadSimple("fmc130");
   },
   fmc920: () => {
     preloadFmc("fmc920");
   },
-  "fmc920-new": () => {
-    preloadFmc("fmc920-new");
-  },
   galileosky: () => {
-    preloadFmc("galileosky");
+    preloadSimple("galileosky");
   },
   galileosky10: () => {
-    preloadSimple("galileosky10");
+    preloadFmc("galileosky10");
   },
 };
 
@@ -45,11 +42,10 @@ const PRELOAD: Partial<Record<ProductId, () => void>> = {
  *  refuses a path that is mounted, displayed or in the keep set. */
 const EVICT: Partial<Record<ProductId, (keep: ReadonlySet<string>) => boolean>> = {
   tracker: evictTracker,
-  fmc130: (keep) => evictFmc("fmc130", keep),
+  fmc130: (keep) => evictSimple("fmc130", keep),
   fmc920: (keep) => evictFmc("fmc920", keep),
-  "fmc920-new": (keep) => evictFmc("fmc920-new", keep),
-  galileosky: (keep) => evictFmc("galileosky", keep),
-  galileosky10: (keep) => evictSimple("galileosky10", keep),
+  galileosky: (keep) => evictSimple("galileosky", keep),
+  galileosky10: (keep) => evictFmc("galileosky10", keep),
 };
 
 export function preloadProduct(id: ProductId): void {

@@ -4,8 +4,10 @@ import { Suspense, useEffect, useMemo, useRef } from "react";
 import type { JSX } from "react";
 import * as THREE from "three";
 
+import { getLocale } from "../locale";
 import { motionState } from "../motion";
 import { bumpDiag, timedFrame } from "../perf/probe";
+import { dampProductScroll, productScroll } from "../productScroll";
 import { markStageLoading, markStageReady, showroomState } from "../showroom";
 import { suspenseFallback } from "../perf/SuspenseProbe";
 import { logGlb } from "../perf/timeline";
@@ -22,24 +24,25 @@ import {
 } from "./glbRegistry";
 
 /**
- * Single-mesh product showcase — the honest counterpart to FmcDevice.
+ * The NO-TEARDOWN showcase — the honest counterpart to FmcDevice, and
+ * since Gate 10 the home of every device that never explodes (FMC130 and
+ * the Galileosky terminal, per the V3 presentation). It centers and
+ * scale-normalizes the whole scene — single-mesh or multi-node alike —
+ * and never pretends a part structure exists.
  *
- * Some exports arrive as ONE merged mesh with no node split (Galileosky
- * 10: 624k verts, 1,000,000 triangles, a single material). There is no
- * part structure to separate, so this component never pretends there is
- * one: it centers and scale-normalizes the model and lights it with the
- * same theme-driven stage halo the FMC viewer uses.
- *
- * In the SHOWROOM the rig parent owns all yaw (user drag + gated sway),
- * so this scene contributes none of its own; in DETAIL (a plain document —
- * no runway exists for a single-mesh product) it keeps the slow idle turn.
+ * V3's one motion: on a DETAIL page the runway scrub turns the device
+ * (`yaw = baseYaw + turn · scrub`, damped, reversible, locale-mirrored) —
+ * motion lives entirely in the canvas, per the Gate 5/7 rule. When the
+ * scrub is not driving: the slow idle turn. In the SHOWROOM the rig
+ * parent owns all user yaw, so the scene contributes only the scroll turn
+ * (never active there — the showroom attaches no runway).
  *
  * Normalization, theme tinting and unmount disposal mirror FmcDevice's
  * contracts exactly, so switching between the two viewers leaves no GPU
  * resources behind.
  */
 
-export type SimpleDeviceId = "galileosky10";
+export type SimpleDeviceId = "fmc130" | "galileosky";
 
 interface SimpleConfig {
   readonly url: string;
@@ -53,16 +56,26 @@ interface SimpleConfig {
   readonly spin: number;
 }
 
+/** Full scroll travel of the V3 turn, radians. A touch over a half-turn:
+ *  enough to show the far side and come back, never a dizzying spin. */
+const SCROLL_TURN = Math.PI * 1.15;
+
 const CONFIGS: Record<SimpleDeviceId, SimpleConfig> = {
-  // Source bbox 0.046 × 0.120 × 0.173 — thin along X like the Galileosky
-  // terminal, so it takes the same quarter turn to face the viewer.
-  galileosky10: {
-    url: "/models/galileosky10.glb",
-    span: 2.2,
-    // -90°, verified against the STATIC rest pose: +90° fronts the blank
-    // back and the branding reads mirrored. (An earlier check was made
-    // while the idle turn was running and caught a flattering angle —
-    // only the scrubbed, motionless p=0 state made the error visible.)
+  // FMC130 — span/pose carried over from its old FmcDevice config (the
+  // exploded view was retired in Gate 10; the GLB's four nodes simply
+  // render in place).
+  fmc130: {
+    url: "/models/fmc130.glb",
+    span: 2.55,
+    baseYaw: 0,
+    spin: 0.16,
+  },
+  // Galileosky terminal — thin along X where the FMC is thin along Z, so
+  // it takes the quarter turn to front the connector end (A/B verified in
+  // its old FmcDevice config; carried over unchanged).
+  galileosky: {
+    url: "/models/galileosky.glb",
+    span: 2.4,
     baseYaw: -Math.PI / 2,
     spin: 0.16,
   },
@@ -198,15 +211,28 @@ function SimpleModel({ id }: { id: SimpleDeviceId }): JSX.Element {
     const g = group.current;
     if (g === null) return;
 
-    const float = reduced ? 0 : Math.sin(t * 0.9) * 0.05;
+    /* V3: the detail runway turns the device. Damped once per frame in
+       the scrub's own store; reduced motion never attaches the runway, so
+       `driven` is false there and the pose holds still. The turn mirrors
+       with the locale, as every presentation turn does — the camera
+       trucks to the other side for LTR. */
+    const scrub = productScroll.driven && !reduced ? dampProductScroll(dt) : 0;
+    const mx = getLocale() === "en" ? -1 : 1;
+    const scrollYaw = mx * SCROLL_TURN * scrub;
+    // While the scrub drives, the idle motions damp down — the scroll is
+    // the deliberate motion (FmcDevice's `idle` rule, same constant).
+    const idle = productScroll.driven ? 0.35 : 1;
+    const float = reduced ? 0 : Math.sin(t * 0.9) * 0.05 * idle;
     // In the SHOWROOM the rig parent owns yaw (user drag + gated sway) —
     // a clock turn would spin under the user's finger. Elsewhere: the
-    // slow idle turn. Reduced motion holds still.
-    const yaw = showroomState.active || reduced ? 0 : t * cfg.spin;
+    // slow idle turn, paused while the scrub drives. Reduced motion holds
+    // still.
+    const clockYaw =
+      showroomState.active || reduced || productScroll.driven ? 0 : t * cfg.spin;
     g.scale.setScalar(Math.max(0.001, lerpIn(inE)));
     g.position.set(0, 0.15 + float - (1 - inE) * 1.6, 0);
-    g.rotation.y = cfg.baseYaw + yaw + (1 - inE) * 0.9;
-    g.rotation.x = reduced ? 0 : Math.sin(t * 0.5) * 0.04;
+    g.rotation.y = cfg.baseYaw + clockYaw + scrollYaw + (1 - inE) * 0.9;
+    g.rotation.x = (reduced ? 0 : Math.sin(t * 0.5) * 0.04 * idle) + 0.1 * scrub;
   }));
 
   return (

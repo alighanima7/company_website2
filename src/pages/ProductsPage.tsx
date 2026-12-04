@@ -1,415 +1,633 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { JSX, PointerEvent as ReactPointerEvent } from "react";
 
-import { productKicker, PRODUCTS_PAGE, VISIBLE_PRODUCTS } from "../content";
+import {
+  BRAND,
+  COPY,
+  insideBands,
+  PAGE_SECTIONS,
+  productFeatures,
+  productKicker,
+  PRODUCTS_PAGE,
+  VISIBLE_PRODUCTS,
+} from "../content";
+import type { Product } from "../content";
 import { useLocale } from "../locale";
 import { motionState } from "../motion";
-import { beginDrag, dragRotate, endDrag, showroomState } from "../showroom";
-import { attachProductScroll, RUNWAY_SVH } from "../productScroll";
+import { logEvent } from "../perf/timeline";
+import { attachSections, sectionShow } from "../productSections";
+import type { SectionSpec } from "../productSections";
+import { pairShow, PRODUCTS_SHOW } from "../productScroll";
+import { beginDrag, dragRotate, endDrag, resetShowroomView, showroomState } from "../showroom";
 import { setProduct } from "../productState";
 import type { ProductId } from "../productState";
-import { hrefFor, showroomHref, useProductParam } from "../router";
+import { getShowroomProduct, hrefFor, hrefForProduct, setShowroomProduct } from "../router";
 import { usePhoneLayout } from "../responsive";
 import { useSceneFailed } from "../three/SceneBoundary";
 import { useTheme } from "../theme";
 import { initReveals } from "../ui/reveal";
-import { ShowroomPage, showroomHandoff } from "./ShowroomPage";
 
-/** Theme-aware poster set (baked from the GLBs by `npm run posters`) —
- *  the detail pages' stand-in when the WebGL layer has crashed. */
+/**
+ * `#/products` — ONE long scrolling page (Gate 11).
+ *
+ * The non-scrolling showroom and the per-product detail pages are gone:
+ * a visitor meets every product by scrolling five sections, each one a
+ * reference treatment:
+ *
+ *   1 intro      — a plain sheet
+ *   2 process    — V1's four stops, VERTICAL; the tracker stages stops
+ *                  01–02 and the Smart City system takes over for 03–04
+ *   3 devices    — V3: fmc130 then galileosky, each turned by its own
+ *                  slice of the scrub; pills jump between them
+ *   4 inside     — V2: the teardown pair, both devices staged together,
+ *                  narrated layer by layer with a step card
+ *   5 CTA        — the quote request
+ *
+ * HOW IT STAYS COMPOSITOR-SAFE (Gate 5/7, unchanged):
+ *  · the canvas is fixed and never moves; 3D sections are sticky bands
+ *    with a TRANSPARENT background and the text sections are OPAQUE
+ *    sheets that slide over it — the curtain mechanic, zero JS;
+ *  · one passive scroll listener for the whole page
+ *    (src/productSections.ts), reading only cached numbers;
+ *  · nothing writes a DOM transform from scroll. The step card and the
+ *    rail change on CROSSINGS (React state / a class), and every model
+ *    movement lives in the canvas.
+ */
+
+/** Theme-aware poster set (baked by `npm run posters`) — the reduced-motion
+ *  and no-WebGL rendering of every product, and §4's phone sibling. */
 function posterFor(id: ProductId, mode: "light" | "dark"): string {
   return `/posters/${id}-${mode}.webp`;
 }
 
-/** Pixels of pin travel over which the phone stage fades as it leaves at
- *  the page footer. Shorter than the clearance between the model's lowest
- *  point and the band's lower edge (58px at 360x740, the tightest size
- *  measured), so the fade always finishes first. */
-const STAGE_EXIT_PX = 40;
+const SECTION_IDS: readonly string[] = PAGE_SECTIONS.map((s) => s.id);
 
-/** Products whose GLB ships a real part split — these get the pinned
- *  stage + runway teardown. Everything else is a plain document. */
-function hasTeardown(id: ProductId): id is "fmc130" | "fmc920" | "fmc920-new" | "galileosky" {
-  return id === "fmc130" || id === "fmc920" || id === "fmc920-new" || id === "galileosky";
-}
-
-/**
- * Products — the single-screen SHOWROOM plus one view per product
- * (detail), switched by the URL alone:
- *
- *  · `#/products`          showroom: one non-scrolling screen, the active
- *    product staged in 3D with free rotate/zoom, selection via the bottom
- *    strip (`?p=<id>` keeps it shareable). Hidden products are absent
- *    from every list here.
- *  · `#/products/<id>`     detail: that product on its own. Devices whose
- *    GLB ships a real part split keep the scroll-driven teardown — a
- *    pinned stage over a runway — with the spec table as a normal section
- *    below it; single-mesh products are a plain document.
- */
 export function ProductsPage(): JSX.Element {
-  const detailId = useProductParam();
-  return detailId === null ? <ShowroomPage /> : <ProductDetail id={detailId} />;
-}
-
-/* ── Detail ──────────────────────────────────────────────────────────── */
-
-function ProductDetail({ id }: { id: ProductId }): JSX.Element {
   const l = useLocale();
-  const root = useRef<HTMLDivElement | null>(null);
-  const track = useRef<HTMLDivElement | null>(null);
-  const title = useRef<HTMLHeadingElement | null>(null);
-  const cue = useRef<HTMLDivElement | null>(null);
-  const glFailed = useSceneFailed();
   const mode = useTheme();
   const phone = usePhoneLayout();
-  const dragState = useRef({ id: -1, x: 0, y: 0, v: 0, t: 0 });
+  const glFailed = useSceneFailed();
+  const root = useRef<HTMLDivElement | null>(null);
+  const tracks = useRef(new Map<string, HTMLElement | null>());
+  const cueRef = useRef<HTMLDivElement | null>(null);
 
-  const product = VISIBLE_PRODUCTS.find((p) => p.id === id);
-  const isFmc = product !== undefined && hasTeardown(product.id);
-  const trackOn = isFmc && !motionState.reduced && !glFailed;
+  /* No pinning, no runways, no canvas: reduced motion and a failed WebGL
+     layer both get the same honest page — every product as its baked
+     poster beside its card. The poster set exists for exactly this. */
+  const flat = motionState.reduced || glFailed;
 
-  // The URL is the source of truth for which showcase is on the canvas.
+  const bands = useMemo(() => insideBands(), []);
+  /* §4's band count: desktop narrates both devices on one stage (intro +
+     3 + 3); a phone stages one device at a time, so it gets an intro band
+     per device (intro + 3, twice). */
+  const insideBandCount = phone ? bands.length + 2 : bands.length + 1;
+
+  const [step, setStep] = useState(0);
+  const [activeSection, setActiveSection] = useState<string>(SECTION_IDS[0] ?? "intro");
+  /* The live SLICE and the product it stages, as React state.
+     `setActiveSection` alone is not enough: a crossing inside one section
+     passes the same id, React bails on the identical value, and nothing
+     re-renders — measured, §2's stops froze lit at 01 for the whole
+     section and §3's card never swapped. These two change on every
+     crossing, so the DOM follows the stage. */
+  const [slice, setSlice] = useState(0);
+  const [staged, setStaged] = useState<ProductId | null>(null);
+
+  /* ── The section spec ──────────────────────────────────────────────
+     One slice per product the section stages. §4's slices are its
+     narration BANDS, so a band crossing is a slice crossing and the step
+     card follows for free. */
+  const specs = useMemo<SectionSpec[]>(() => {
+    const insideSlices = phone
+      ? // phone: band 0..3 = fmc920 (intro + its 3 layers), 4..7 = g10
+        Array.from({ length: insideBandCount }, (_, i) => ({
+          product: (i < insideBandCount / 2 ? "fmc920" : "galileosky10") as ProductId,
+          mode: "pair" as const,
+        }))
+      : // desktop: one stage for the whole section; the own device is the
+        // one being narrated, so the slice's product follows the band
+        Array.from({ length: insideBandCount }, (_, i) => ({
+          product: (i === 0 ? "fmc920" : (bands[i - 1]?.owner ?? "fmc920")) as ProductId,
+          mode: "pair" as const,
+        }));
+    return [
+      /* §1 stages §2's FIRST product even though nothing of it can be
+         seen — the intro is an opaque sheet over the canvas. That is the
+         point: the tracker's materials link their programs HERE, while
+         the page is still and covered, instead of during the first fling
+         into §2 (measured: 540ms of getProgramParameter inside that
+         fling, 67 dropped frames). §2's entry then swaps nothing at all,
+         because the product is already staged. Only §5 parks. */
+      { id: "intro", slices: [{ product: "tracker" as ProductId, mode: "scene" as const }] },
+      {
+        id: "process",
+        slices: (["tracker", "tracker", "city", "city"] as ProductId[]).map((product) => ({
+          product,
+          mode: "scene" as const,
+        })),
+      },
+      {
+        id: "devices",
+        slices: (["fmc130", "galileosky"] as ProductId[]).map((product) => ({
+          product,
+          mode: "v3" as const,
+        })),
+      },
+      { id: "inside", slices: insideSlices },
+      { id: "cta", slices: [] },
+    ];
+  }, [phone, insideBandCount, bands]);
+
+  /* ── The engine ────────────────────────────────────────────────────
+     One listener; crossings do the coarse work. Never attached in the
+     flat rendering (there is nothing to scrub). */
   useEffect(() => {
-    setProduct(id);
-  }, [id]);
+    if (flat) return undefined;
+    const handle = attachSections(
+      specs,
+      (id) => tracks.current.get(id) ?? null,
+      (product, sectionId) => {
+        setActiveSection(sectionId);
+        setSlice(sectionShow.slice);
+        setStaged(product);
+        // §4's step card + the canvas's focus, written once per band.
+        if (sectionId === "inside") {
+          const band = sectionShow.slice;
+          const narrated = phone
+            ? // phone: band 0 and the half-way band are the two intros
+              band === 0 || band === insideBandCount / 2
+              ? null
+              : (bands[band < insideBandCount / 2 ? band - 1 : band - 2] ?? null)
+            : (bands[band - 1] ?? null);
+          pairShow.step = band;
+          pairShow.focus = narrated?.key ?? null;
+          pairShow.owner = narrated?.owner ?? null;
+          setStep(band);
+        } else if (pairShow.focus !== null || pairShow.step !== 0) {
+          pairShow.step = 0;
+          pairShow.focus = null;
+          pairShow.owner = null;
+          setStep(0);
+        }
+        // Keep the shareable URL on the product the visitor is looking at.
+        if (product !== null && getShowroomProduct() !== product) setShowroomProduct(product);
+        /* Warm the neighbours, evict the far ones — the showroom's policy,
+           now driven by section crossings. The keep set is sized by what
+           THIS SECTION stages, not by the active product alone: §4 mounts
+           BOTH pair devices on desktop, so "active + 2 neighbours" asked
+           for four entries and the registry rightly refused to evict a
+           mounted one (measured: 4 warm). Keeping the section's own
+           products first, then filling to three with lineup neighbours,
+           bounds it at three in every section.
+
+           Dynamic import keeps the 3D strings out of the bundle the other
+           routes load. */
+        if (product !== null) {
+          const spec = specs.find((x) => x.id === sectionId);
+          void import("../three/glbCache").then((cache) => {
+            const lineup = VISIBLE_PRODUCTS.map((p) => p.id);
+            const keep = new Set<ProductId>([product]);
+            for (const sl of spec?.slices ?? []) {
+              if (keep.size >= 3) break;
+              keep.add(sl.product);
+            }
+            const i = lineup.indexOf(product);
+            for (const d of [1, -1]) {
+              if (keep.size >= 3) break;
+              const n = lineup[(i + d + lineup.length) % lineup.length];
+              if (n !== undefined) keep.add(n);
+            }
+            cache.applyWarmPolicy(0, i, product, [...keep], lineup);
+          });
+        }
+      },
+    );
+    void document.fonts?.ready.then(handle.remeasure);
+    return handle.detach;
+  }, [flat, specs, phone, insideBandCount, bands]);
+
+  /* The stage bands own the drag while the page is scrolling 3D. */
+  useEffect(() => {
+    if (flat) return undefined;
+    showroomState.active = true;
+    return () => {
+      showroomState.active = false;
+      resetShowroomView();
+    };
+  }, [flat]);
 
   useEffect(() => {
     const el = root.current;
     return el === null ? undefined : initReveals(el);
-  }, [id]);
+  }, [flat]);
 
-  // Opening a detail view starts at its top and moves focus onto the
-  // product's name, so keyboard and screen-reader users land inside the
-  // new view rather than wherever the card happened to be. A visitor who
-  // arrived straight at this URL gets the scroll but keeps their focus —
-  // taking it on first paint would be hostile.
-  useEffect(() => {
-    window.scrollTo(0, 0);
-    if (showroomHandoff.toDetail) {
-      showroomHandoff.toDetail = false;
-      title.current?.focus({ preventScroll: true });
+  /* ── The deep link ─────────────────────────────────────────────────
+     `?p=<id>` (and every retired `#/products/<id>`, which the router has
+     already canonicalised into one) jumps to that product's slice. A
+     LAYOUT effect, from the engine's cached geometry, and only from the
+     top — so it can never fight a restored scroll position. */
+  useLayoutEffect(() => {
+    if (flat) return;
+    const wanted = getShowroomProduct();
+    if (wanted === null || window.scrollY > 4) return;
+    const handle = attachSections(
+      specs,
+      (id) => tracks.current.get(id) ?? null,
+      () => undefined,
+    );
+    const y = handle.scrollTargetFor(wanted);
+    handle.detach();
+    if (y !== null) {
+      window.scrollTo(0, y);
+      logEvent("route", "deep-link", `p=${wanted} y=${String(y)}`);
     }
-  }, [id]);
+    // Mount-only: a later ?p= change comes from this page's own scrolling.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  // Leaving back toward the showroom may hand focus to the strip there.
-  useEffect(
-    () => () => {
-      showroomHandoff.toShowroom = true;
+  /* The flat rendering stages nothing — make sure no stale product keeps
+     a scene mounted behind the sheets. */
+  useEffect(() => {
+    if (!flat) return;
+    setProduct(VISIBLE_PRODUCTS[0]?.id ?? "tracker");
+  }, [flat]);
+
+  /* ── The rail ──────────────────────────────────────────────────────
+     Active state from an IntersectionObserver over the five tracks —
+     never from the scroll handler, and it writes a CLASS only. */
+  useEffect(() => {
+    if (typeof IntersectionObserver !== "function") return undefined;
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (e.isIntersecting) setActiveSection(e.target.getAttribute("data-section") ?? "intro");
+        }
+      },
+      // A band through the viewport's middle: whichever section crosses it
+      // owns the rail, which is the same question the engine asks.
+      { rootMargin: "-50% 0px -49% 0px", threshold: 0 },
+    );
+    for (const id of SECTION_IDS) {
+      const el = tracks.current.get(id);
+      if (el != null) io.observe(el);
+    }
+    return () => {
+      io.disconnect();
+    };
+  }, [flat]);
+
+  const setTrack = useCallback(
+    (id: string) => (el: HTMLElement | null) => {
+      tracks.current.set(id, el);
     },
     [],
   );
 
-  // Escape returns to the showroom PARKED ON THIS PRODUCT — the same
-  // destination as the back link.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") window.location.hash = showroomHref(id);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [id]);
-
-  /* Phone only: the interaction rig owns yaw here, exactly as it does on
-     the showroom, so every scene hands over its clock spin instead of
-     turning under the user's finger. */
-  useEffect(() => {
-    if (!phone) return undefined;
-    showroomState.active = true;
-    return () => {
-      showroomState.active = false;
-      showroomState.yaw = 0;
-      showroomState.pitch = 0;
-      showroomState.yawV = 0;
-      showroomState.pitchV = 0;
-    };
-  }, [phone, id]);
-
-  /* The canvas is clipped to the band (styles.css), and the band is NOT
-     always at the top of the viewport: the page footer ends the pin's
-     sticky range, so at the foot of the page the band slides up and out.
-     A clip fixed to the viewport would keep painting the model where the
-     lede has already moved over it, so publish the band's real bottom
-     edge and let the clip follow it. */
-  useEffect(() => {
-    if (!phone) return undefined;
-    const root = document.documentElement;
-    const apply = (): void => {
-      const band = document.querySelector(".page-detail-phone .product-stage");
-      if (band === null) return;
-      const r = band.getBoundingClientRect();
-      root.style.setProperty("--band-bottom", `${Math.max(0, r.bottom).toFixed(1)}px`);
-      /* How far the band has been pushed up out of its resting place.
-         Clipping alone would slice the model with a hard horizontal cut
-         as the stage leaves, so fade it out across the first stretch of
-         that travel — the gap between the model's lowest point and the
-         band's edge is wider than STAGE_EXIT_PX on every phone size
-         measured, so the model is gone before any cut could show. */
-      const slid = r.height - r.bottom;
-      const f = Math.max(0, Math.min(1, 1 - slid / STAGE_EXIT_PX));
-      root.style.setProperty(
-        "--stage-dim",
-        motionState.reduced ? (f > 0.5 ? "1" : "0") : f.toFixed(3),
-      );
-    };
-    apply();
-    window.addEventListener("scroll", apply, { passive: true });
-    window.addEventListener("resize", apply);
-    return () => {
-      window.removeEventListener("scroll", apply);
-      window.removeEventListener("resize", apply);
-      root.style.removeProperty("--band-bottom");
-      root.style.removeProperty("--stage-dim");
-    };
-  }, [phone, id]);
-
-  // Explode track: progress 0→1 across the pinned stage + runway wrapper.
-  // Measuring the WRAPPER (not the page root) is what keeps the teardown
-  // identical now that a spec section follows the runway — the travel is
-  // still exactly the runway's height.
-  useEffect(() => {
-    const el = track.current;
-    if (el === null || !trackOn) return undefined;
-    return attachProductScroll(el, (t) => {
-      const cueEl = cue.current;
-      if (cueEl !== null) cueEl.style.opacity = String(Math.max(0, 1 - t * 9));
-    });
-  }, [trackOn, id]);
-
-  if (product === undefined) return <div className="page" />;
-
-  const drag = dragState.current;
-  const onGrabDown = (e: ReactPointerEvent<HTMLDivElement>): void => {
+  /* ── The drag surface ──────────────────────────────────────────────
+     Same law as every other stage in the app. `touch-action: pan-y` (CSS)
+     lets the BROWSER arbitrate: a vertical drag scrolls the page and we
+     are sent pointercancel, so a flick that became a scroll never also
+     spins the model. */
+  const drag = useRef({ id: -1, x: 0, y: 0, v: 0, t: 0 });
+  const onGrabDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       /* pointer already lifted — rotation still works without capture */
     }
-    drag.id = e.pointerId;
-    drag.x = e.clientX;
-    drag.y = e.clientY;
-    drag.v = 0;
-    drag.t = performance.now();
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, v: 0, t: performance.now() };
     beginDrag();
-  };
-  const onGrabMove = (e: ReactPointerEvent<HTMLDivElement>): void => {
-    if (drag.id !== e.pointerId) return;
-    const dx = e.clientX - drag.x;
-    const dy = e.clientY - drag.y;
-    drag.x = e.clientX;
-    drag.y = e.clientY;
+  }, []);
+  const onGrabMove = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (d.id !== e.pointerId) return;
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    d.x = e.clientX;
+    d.y = e.clientY;
     const now = performance.now();
-    const dt = Math.max(1, now - drag.t);
-    drag.t = now;
-    drag.v = drag.v * 0.7 + ((dx * 0.0075) / dt) * 1000 * 0.3;
+    const dt = Math.max(1, now - d.t);
+    d.t = now;
+    d.v = d.v * 0.7 + ((dx * 0.0075) / dt) * 1000 * 0.3;
     dragRotate(dx, dy);
-  };
-  const onGrabUp = (e: ReactPointerEvent<HTMLDivElement>): void => {
-    if (drag.id !== e.pointerId) return;
-    drag.id = -1;
-    endDrag(drag.v);
-  };
+  }, []);
+  const onGrabUp = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (d.id !== e.pointerId) return;
+    d.id = -1;
+    endDrag(d.v);
+  }, []);
 
-  const back = (
-    <a className="back-link" href={showroomHref(id)}>
-      <span aria-hidden="true" className="back-arrow">
-        ←
-      </span>
-      {PRODUCTS_PAGE.backCta[l]}
-    </a>
+  const product = (id: ProductId): Product | undefined =>
+    VISIBLE_PRODUCTS.find((p) => p.id === id);
+
+  /** The stage band every 3D section pins: transparent (the canvas shows
+   *  through) with the drag surface over it. */
+  const stageBand = (label: string, cue?: string): JSX.Element => (
+    <section className="stage-band" aria-label={label}>
+      <div
+        className="stage-grab"
+        aria-hidden="true"
+        onPointerDown={onGrabDown}
+        onPointerMove={onGrabMove}
+        onPointerUp={onGrabUp}
+        onPointerCancel={onGrabUp}
+      />
+      {cue !== undefined && (
+        <p className="stage-cue" ref={cueRef} aria-hidden="true">
+          {cue}
+        </p>
+      )}
+    </section>
   );
 
-  const details = (
+  /** A product's quiet facts block — the three feature lines and the spec
+   *  rows, all existing copy. */
+  const facts = (p: Product): JSX.Element => (
     <>
-      {product.chips !== undefined && (
-        <div className="chips">
-          {product.chips.map((chip) => (
-            <span className="chip" key={chip.en}>
-              {chip[l]}
-            </span>
-          ))}
-        </div>
-      )}
-
-      <p className="spec-title">{PRODUCTS_PAGE.specsTitle[l]}</p>
-      <ul className="spec-list">
-        {product.callouts.map((c) => (
-          <li className="spec-row" key={c.id}>
-            <span className="mono spec-tag" dir="ltr">
-              {c.tag}
-            </span>
-            <span className="spec-desc">{c.desc[l]}</span>
-            <span className="mono spec-spec" dir="ltr">
-              {c.spec}
-            </span>
-          </li>
+      <ul className="pp-features">
+        {productFeatures(p).map((f) => (
+          <li key={f.en}>{f[l]}</li>
         ))}
       </ul>
-
-      <div className="cta-row">
-        <a className="btn primary" href={`${hrefFor("requests")}?product=${id}`}>
-          {l === "ar" ? "اطلب عرض سعر" : "Request a quote"}
-        </a>
-        <a className="btn" href={hrefFor("support")}>
-          {l === "ar" ? "الدعم الفني" : "Technical support"}
-        </a>
-      </div>
+      <a className="btn primary pp-quote" href={`${hrefFor("requests")}?product=${p.id}`}>
+        {COPY.showroom.quoteCta[l]}
+      </a>
     </>
   );
 
-  const head = (
-    <>
-      {back}
-      <p className="kicker mono">{productKicker(product)}</p>
-      {/* The product name IS this view's title — one <h1> per view. The
-          type ramp is pinned in styles.css so the level change is
-          semantic only (h1.detail-name). */}
-      <h1 className="detail-name" tabIndex={-1} ref={title}>
-        {product.name[l]}
-      </h1>
-      <p className="mono product-tag" dir="ltr">
-        {product.tag}
+  /** The card that rides beside a staged model. */
+  const productCard = (p: Product, extra?: JSX.Element): JSX.Element => (
+    <div className="pp-card">
+      <p className="kicker mono">{productKicker(p)}</p>
+      <h3 className="pp-name">{p.name[l]}</h3>
+      <p className="mono pp-tag" dir="ltr">
+        {p.tag}
       </p>
-      <p className="lead">{product.blurb[l]}</p>
-    </>
+      <p className="pp-lead">{p.blurb[l]}</p>
+      {extra}
+      {facts(p)}
+    </div>
   );
 
-  /* ── Phone layout (<=820px) ────────────────────────────────────────
-     Stacked and borderless. The pinned block is the stage band (the
-     model's reserved zone, transparent so the fixed canvas shows through)
-     plus an OPAQUE lede strip carrying the back link, kicker, name and
-     tag. That strip is what makes "never covered by text" structurally
-     true: the spec flow scrolls up and disappears behind it, so nothing
-     can ever reach the transparent band above. Both live inside
-     .explode-track, so the spec flow's own height is what the stage
-     sticks across — and for explodable products it is also the explode
-     travel, which is why the phone runway is shorter than the desktop
-     one. */
-  if (phone) {
+  const activeBand = step === 0 ? null : (bands[phone ? step - 1 : step - 1] ?? null);
+
+  /* ── FLAT: reduced motion / no WebGL ──────────────────────────────── */
+  if (flat) {
     return (
-      <div
-        className={`page page-products page-detail page-detail-phone${
-          trackOn ? " page-products-track" : ""
-        }`}
-        ref={root}
-      >
-        {/* The pin is a DIRECT child of the page, so `position: sticky`
-            is scoped by the page's full height: the model band holds at
-            the top for the whole route and the spec flow scrolls behind
-            it, which is the brief's "page scrolls under the sticky
-            stage". The lede rides with it, and because it is opaque it
-            is also the reason no flowing text can ever reach the
-            transparent band above — and the reason nothing collides
-            with the fixed brand mark the way scrolling text did. */}
-        <div className="detail-pin">
-          <section
-            className="product-stage"
-            aria-label={isFmc ? `${product.name[l]} — ${PRODUCTS_PAGE.viewerLabel[l]}` : undefined}
-          >
-            {glFailed ? (
-              <img
-                className="product-fallback"
-                src={posterFor(product.id, mode)}
-                alt={product.name[l]}
-              />
-            ) : (
-              <div
-                className="detail-grab"
-                aria-hidden="true"
-                onPointerDown={onGrabDown}
-                onPointerMove={onGrabMove}
-                onPointerUp={onGrabUp}
-                onPointerCancel={onGrabUp}
-              />
-            )}
-            {trackOn && (
-              <div className="scroll-cue" ref={cue} aria-hidden="true">
-                <span>{PRODUCTS_PAGE.explodeCue[l]}</span>
-                <span className="mono">SCROLL</span>
-                <span className="cue-line" />
-              </div>
-            )}
+      <div className="page page-products pp pp-flat" ref={root}>
+        <section className="pp-intro" data-section="intro" ref={setTrack("intro")}>
+          <p className="kicker mono">{PRODUCTS_PAGE.kicker}</p>
+          <h1>{PRODUCTS_PAGE.h2[l]}</h1>
+          <p className="lead">{PRODUCTS_PAGE.lead[l]}</p>
+        </section>
+        {VISIBLE_PRODUCTS.map((p) => (
+          <section className="pp-flat-row reveal" key={p.id} id={`p-${p.id}`}>
+            <img
+              className="pp-flat-poster"
+              src={posterFor(p.id, mode)}
+              alt={`${p.name[l]} — ${PRODUCTS_PAGE.posterAlt[l]}`}
+              loading="lazy"
+              decoding="async"
+            />
+            {productCard(p)}
           </section>
-
-          <div className="detail-lede">
-            {back}
-            <p className="kicker mono">{productKicker(product)}</p>
-            <h1 className="detail-name" tabIndex={-1} ref={title}>
-              {product.name[l]}
-            </h1>
-            <p className="mono product-tag" dir="ltr">
-              {product.tag}
-            </p>
-          </div>
-        </div>
-
-        {/* Explodable only: the runway the explode is scrubbed across.
-            attachProductScroll maps scrollY over the track's extent from
-            the document top, so the runway keeps driving the explode
-            exactly as before — the only change is that the stage no
-            longer stops being sticky when the track ends. */}
-        {trackOn && (
-          <div className="explode-track" ref={track}>
-            <div className="explode-runway" aria-hidden="true" />
-          </div>
-        )}
-
-        <section className="detail-flow">
-          <p className="lead">{product.blurb[l]}</p>
-          {details}
+        ))}
+        <section className="pp-cta" data-section="cta" ref={setTrack("cta")}>
+          <h2>{COPY.showroom.quoteCta[l]}</h2>
+          <p className="lead">{BRAND.sub[l]}</p>
+          <a className="btn primary" href={hrefFor("requests")}>
+            {COPY.showroom.quoteCta[l]}
+          </a>
         </section>
       </div>
     );
   }
 
+  /* ── The scrolling page ───────────────────────────────────────────── */
+  const S = PRODUCTS_SHOW;
+  const stop = phone ? S.phone.processStop : S.processStop;
+  const turn = phone ? S.phone.deviceTurn : S.deviceTurn;
+  const band = phone ? S.phone.insideBand : S.insideBand;
+  const lvh = (n: number): string => `${String(n)}lvh`;
+
   return (
-    <div className={`page page-products page-detail${trackOn ? " page-products-track" : ""}`} ref={root}>
-      {/* Pinned stage + runway. The wrapper scopes `position: sticky` so
-          the stage releases the moment the teardown ends, letting the spec
-          section below scroll normally. */}
-      <div className="explode-track" ref={track}>
-        <section
-          className="product-stage"
-          aria-label={isFmc ? `${product.name[l]} — ${PRODUCTS_PAGE.viewerLabel[l]}` : undefined}
-        >
-          <div className="copy-block product-panel detail-panel">
-            {head}
-            {/* Products without a teardown have no runway to separate the
-                head from the specs — they read as one panel. */}
-            {!isFmc && details}
+    <div className="page page-products pp" ref={root}>
+      {/* ── The section rail ────────────────────────────────────────
+          Anchors, so it works with keyboard and without JS; the active
+          class comes from the IntersectionObserver above. Hidden on
+          phones (it would sit over the stage and the tab bar). */}
+      <nav className="pp-rail" aria-label={PRODUCTS_PAGE.h2[l]}>
+        {[
+          { id: "intro", label: PRODUCTS_PAGE.h2[l] },
+          { id: "process", label: PRODUCTS_PAGE.process.heading[l] },
+          { id: "devices", label: PRODUCTS_PAGE.switchLabel[l] },
+          { id: "inside", label: PRODUCTS_PAGE.pair.heading[l] },
+          { id: "cta", label: COPY.showroom.quoteCta[l] },
+        ].map((s) => (
+          <a
+            key={s.id}
+            className={`pp-rail-item${activeSection === s.id ? " is-active" : ""}`}
+            href={`#${s.id}`}
+            aria-current={activeSection === s.id ? "true" : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              tracks.current.get(s.id)?.scrollIntoView({
+                behavior: motionState.reduced ? "auto" : "smooth",
+                block: "start",
+              });
+            }}
+          >
+            <span className="pp-rail-dot" aria-hidden="true" />
+            <span className="pp-rail-label">{s.label}</span>
+          </a>
+        ))}
+      </nav>
+
+      {/* ── 1 · intro ─────────────────────────────────────────────── */}
+      <section
+        className="pp-intro"
+        data-section="intro"
+        ref={setTrack("intro")}
+        style={{ minHeight: lvh(S.intro) }}
+      >
+        <p className="kicker mono reveal">{PRODUCTS_PAGE.kicker}</p>
+        <h1 className="reveal">{PRODUCTS_PAGE.h2[l]}</h1>
+        <p className="lead reveal">{PRODUCTS_PAGE.lead[l]}</p>
+      </section>
+
+      {/* ── 2 · process (V1, vertical) ────────────────────────────── */}
+      <div
+        className="pp-track"
+        data-section="process"
+        ref={setTrack("process")}
+        style={{ height: lvh(S.pin + stop * 4) }}
+      >
+        {stageBand(PRODUCTS_PAGE.process.heading[l])}
+        <div className="pp-panel pp-panel-process">
+          <div className="pp-sheet">
+          <p className="kicker mono" dir="ltr">
+            {PRODUCTS_PAGE.process.kicker}
+          </p>
+          <h2 className="pp-heading">{PRODUCTS_PAGE.process.heading[l]}</h2>
+          <ol className="pp-stops">
+            {PRODUCTS_PAGE.process.steps.map((st, i) => (
+              <li
+                className={`pp-stop${
+                  activeSection === "process" && slice >= i ? " is-on" : ""
+                }${activeSection === "process" && slice === i ? " is-current" : ""}`}
+                key={st.title.en}
+                data-stop={i}
+              >
+                <span className="pp-stop-dot" aria-hidden="true" />
+                <span className="mono pp-stop-num" dir="ltr">
+                  {String(i + 1).padStart(2, "0")}
+                </span>
+                <span className="pp-stop-title">{st.title[l]}</span>
+                <span className="pp-stop-desc">{st.desc[l]}</span>
+              </li>
+            ))}
+          </ol>
           </div>
-
-          {trackOn && (
-            <div className="scroll-cue" ref={cue} aria-hidden="true">
-              <span>{PRODUCTS_PAGE.explodeCue[l]}</span>
-              <span className="mono">SCROLL</span>
-              <span className="cue-line" />
-            </div>
-          )}
-
-          {glFailed && (
-            <img className="product-fallback" src={posterFor(product.id, mode)} alt={product.name[l]} />
-          )}
-        </section>
-
-        {trackOn && (
-          <div
-            className="explode-runway"
-            style={{ height: `${String(RUNWAY_SVH)}svh` }}
-            aria-hidden="true"
-          />
-        )}
+        </div>
       </div>
 
-      {/* The teardown's spec table, after the runway so it has room to be
-          read at full size instead of competing with the pinned stage. */}
-      {isFmc && (
-        <section className="detail-specs">
-          <div className="copy-block specs-block">{details}</div>
-        </section>
-      )}
+      {/* ── 3 · devices (V3) ──────────────────────────────────────── */}
+      <div
+        className="pp-track"
+        data-section="devices"
+        ref={setTrack("devices")}
+        style={{ height: lvh(S.pin + turn * 2) }}
+      >
+        {stageBand(PRODUCTS_PAGE.switchLabel[l], PRODUCTS_PAGE.v3.cue[l])}
+        <div className="pp-panel">
+          <div className="pp-sheet">
+          <h2 className="pp-heading">{PRODUCTS_PAGE.switchLabel[l]}</h2>
+          <nav className="v3-tabs" aria-label={PRODUCTS_PAGE.v3.siblingTabsLabel[l]}>
+            {(["fmc130", "galileosky"] as ProductId[]).map((id) => {
+              const p = product(id);
+              if (p === undefined) return null;
+              const on = activeSection === "devices" && staged === id;
+              return (
+                <a
+                  key={id}
+                  className={`v3-tab${on ? " is-active" : ""}`}
+                  href={hrefForProduct(id)}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    jumpToProduct(id, tracks.current, specs);
+                  }}
+                >
+                  {p.name[l]}
+                </a>
+              );
+            })}
+          </nav>
+          <div className="pp-swaps">
+            {(["fmc130", "galileosky"] as ProductId[]).map((id) => {
+              const p = product(id);
+              if (p === undefined) return null;
+              const on = activeSection === "devices" && staged === id;
+              return (
+                <div className={`pp-swap${on ? " is-on" : ""}`} key={id} aria-hidden={!on}>
+                  {productCard(p)}
+                </div>
+              );
+            })}
+          </div>
+          </div>
+        </div>
+      </div>
 
+      {/* ── 4 · inside (V2, the teardown pair) ────────────────────── */}
+      <div
+        className="pp-track"
+        data-section="inside"
+        ref={setTrack("inside")}
+        style={{ height: lvh(S.pin + band * insideBandCount) }}
+      >
+        {stageBand(PRODUCTS_PAGE.pair.heading[l], PRODUCTS_PAGE.pair.cue[l])}
+        <div className="pp-panel">
+          <div className="pp-sheet">
+          <h2 className="pp-heading">{PRODUCTS_PAGE.pair.heading[l]}</h2>
+          <div className="pair-step" key={`band-${String(step)}`}>
+            <p className="pair-step-kicker mono" dir="ltr">
+              {PRODUCTS_PAGE.pair.kicker} · {String(step).padStart(2, "0")}/
+              {String(insideBandCount - 1).padStart(2, "0")}
+            </p>
+            <p className="pair-step-title">
+              {activeBand === null
+                ? PRODUCTS_PAGE.pair.introTitle[l]
+                : activeBand.callout.desc[l]}
+            </p>
+            <p className="pair-step-sub mono" dir="ltr">
+              {activeBand === null
+                ? PRODUCTS_PAGE.pair.introDesc[l]
+                : `${activeBand.callout.tag} · ${activeBand.callout.spec}`}
+            </p>
+            <div className="pair-progress" aria-hidden="true">
+              {Array.from({ length: insideBandCount }, (_, i) => (
+                <span key={i} className={i <= step ? "on" : ""} />
+              ))}
+            </div>
+          </div>
+          {/* Which device the current band belongs to — and, on phones,
+              the sibling as its baked poster (never two live models). */}
+          <div className="pp-swaps">
+            {(["fmc920", "galileosky10"] as ProductId[]).map((id) => {
+              const p = product(id);
+              if (p === undefined) return null;
+              const on = staged === id && activeSection === "inside";
+              return (
+                <div className={`pp-swap${on ? " is-on" : ""}`} key={id} aria-hidden={!on}>
+                  {productCard(p)}
+                </div>
+              );
+            })}
+          </div>
+          {phone && (
+            <p className="pp-sibling-note">
+              {PRODUCTS_PAGE.pair.siblingLabel[l]} ·{" "}
+              {product(staged === "fmc920" ? "galileosky10" : "fmc920")?.name[l] ?? ""}
+            </p>
+          )}
+          </div>
+        </div>
+      </div>
+
+      {/* ── 5 · CTA ───────────────────────────────────────────────── */}
+      <section
+        className="pp-cta"
+        data-section="cta"
+        ref={setTrack("cta")}
+        style={{ minHeight: lvh(S.cta) }}
+      >
+        <h2 className="reveal">{COPY.showroom.quoteCta[l]}</h2>
+        <p className="lead reveal">{BRAND.sub[l]}</p>
+        <a className="btn primary reveal" href={hrefFor("requests")}>
+          {COPY.showroom.quoteCta[l]}
+        </a>
+      </section>
     </div>
   );
+}
+
+/** Scroll to a product's slice — the V3 pills' "jump". */
+function jumpToProduct(
+  id: ProductId,
+  tracks: Map<string, HTMLElement | null>,
+  specs: readonly SectionSpec[],
+): void {
+  for (const spec of specs) {
+    const i = spec.slices.findIndex((s) => s.product === id);
+    if (i === -1) continue;
+    const el = tracks.get(spec.id);
+    if (el == null) return;
+    const travel = Math.max(1, el.offsetHeight - window.innerHeight);
+    window.scrollTo({
+      top: Math.round(el.offsetTop + (travel * (i + 0.08)) / spec.slices.length),
+      behavior: motionState.reduced ? "auto" : "smooth",
+    });
+    return;
+  }
 }

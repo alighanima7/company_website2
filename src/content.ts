@@ -309,12 +309,15 @@ export const COPY = {
    *  The visible hint reuses showroom.rotateHint - same gesture, same
    *  words, so the site only teaches it once. */
   heroRotateLabel: { ar: "تدوير الشعار", en: "Rotate the emblem" },
-  /** Products showroom UI microcopy (interface text, not product claims). */
+  /** Products page UI microcopy (interface text, not product claims).
+   *  Gate 11 removed the explode toggle's labels and the strip's a11y
+   *  name with the showroom that hosted them. */
   showroom: {
     rotateHint: { ar: "اسحب للتدوير", en: "Drag to rotate" },
-    explode: { ar: "فكّك +", en: "Explode +" },
-    assemble: { ar: "جمّع −", en: "Assemble −" },
-    stripLabel: { ar: "اختيار المنتج", en: "Select product" },
+    /** The stage band's persistent caption (UI microcopy, not a product
+     *  claim) — the rotate hint plus the zoom affordance, as the
+     *  reference gallery words it. */
+    viewerCaption: { ar: "اسحب للتدوير، وقرّب للتفاصيل", en: "Drag to rotate — zoom for details" },
     quoteCta: { ar: "طلب عرض سعر", en: "Request a quote" },
   },
 } as const;
@@ -449,6 +452,299 @@ export const HOME_MAP = {
   },
 } as const;
 
+/* ── Home hero showcase (Gate 9) ──────────────────────────────────────
+   The scroll sequence's chips and feature card. Every fact below is
+   transcribed from the company profile PDF («النخلة الاهلية الامنية
+   v1.1», pages cited per line) or reuses a string already sourced from
+   it — nothing invented. The mono tag/spec lines are HUD instrument
+   text and stay English in both locales, like every other instrument
+   string in this file. */
+
+export interface HeroChip {
+  readonly id: string;
+  /** Mono instrument tag. */
+  readonly tag: string;
+  readonly desc: Bi;
+  /** Mono spec microline. */
+  readonly spec: string;
+}
+
+export const HERO_CHIPS: readonly HeroChip[] = [
+  {
+    id: "chip-cst",
+    tag: "CST LICENSE",
+    desc: BRAND.licenses[0], // profile p2: مرخصة من هيئة الاتصالات والفضاء والتقنية
+    spec: "AVL · TYPE (B)", // profile p2: الخدمات الفئوية من النوع (ب) … AVL
+  },
+  {
+    id: "chip-tga",
+    tag: "TGA LICENSE",
+    desc: BRAND.licenses[1], // profile p2–p3: مرخصة من الهيئة العامة للنقل
+    spec: "BUS · EDU · SPECIAL · RENTAL", // profile p2: الباصات بكافة أنواعها التعليمي والمتخصص والتأجيري
+  },
+  {
+    id: "chip-coverage",
+    tag: "KSA COVERAGE",
+    desc: HOME_MAP.h2, // profile p2: تغطية لكافة مناطق المملكة
+    spec: "RUH · JED · DMM · AHB · TUU", // profile p2 city list (codes = CITIES)
+  },
+];
+
+/** The feature card the sequence settles on. Non-interactive — the CTAs
+ *  stay in the curtain. */
+export const HERO_SHOWCASE = {
+  /** Mono eyebrow — the brand's English lockup (BRAND.nameEn). */
+  eyebrow: BRAND.nameEn,
+  /** Profile p2 ¶1: «مزود للحلول الأمنية الخاصة بالمركبات وإدارة الأساطيل». */
+  title: {
+    ar: "حلول أمنية للمركبات وإدارة الأساطيل",
+    en: "Vehicle security & fleet-management solutions",
+  },
+  bullets: [
+    // profile p2: «تأسست … في عام 2024 … الرياض» + «فريق عمل متخصص وخبرات وطنية محترفة»
+    {
+      ar: "تأسست عام 2024 في الرياض — فريق وخبرات وطنية محترفة",
+      en: "Founded 2024 in Riyadh — a professional national team",
+    },
+    // profile p2: «5 ألف جهاز متصل» + «معالجة أكثر من 1 مليون رسالة باليوم» (= STATS)
+    {
+      ar: "+5000 جهاز متصل وأكثر من مليون رسالة تُعالج يوميًا",
+      en: "5,000+ connected devices, 1M+ messages processed daily",
+    },
+    // profile p2: «وتماشيًا مع رؤية المملكة 2030» (= BRAND.sub tail)
+    {
+      ar: "تماشيًا مع رؤية المملكة 2030",
+      en: "Aligned with Saudi Vision 2030",
+    },
+  ],
+} as const satisfies { eyebrow: string; title: Bi; bullets: readonly Bi[] };
+
+/* ── Home Act 3: the connected-bus tour (Gate 12) ─────────────────────
+   One bus, eight stops, each naming devices that the company profile
+   («النخلة الاهلية الامنية v1.1») lists — page cited per line. The bus is a
+   SHOWCASE: the profile's own Bus Tracking & IVMS bundle (p12) is the
+   advanced tracker + IVMS cameras + the driver/parents/teacher app; the
+   other stops borrow devices from sibling solutions on the same page, and
+   the lead says so ("from our own solution catalogue").
+
+   SAMPLE CONTRACT: every `samples[].value` is ILLUSTRATIVE. The UI must
+   render them under `sampleTag` + `sampleNote`, never with a "live" dot,
+   a timestamp, an "x s ago" or any precise coordinate. Values are kept
+   round and generic on purpose so they cannot pass for real telemetry.
+
+   Mono `tag` strings are HUD instrument text (English in both locales),
+   like every other instrument string in this file. */
+
+export interface FleetSample {
+  readonly label: Bi;
+  /** ILLUSTRATIVE — see the sample contract above. */
+  readonly value: Bi;
+}
+
+export interface FleetCallout {
+  /** Anchor id on the procedural bus (fleetGeometry.ts). */
+  readonly part: string;
+  /** Mono instrument tag drawn on the in-canvas label. */
+  readonly tag: string;
+}
+
+export interface FleetStop {
+  readonly id: string;
+  /** Mono instrument tag (card eyebrow). */
+  readonly tag: string;
+  /** Short label for the stop rail. */
+  readonly rail: Bi;
+  readonly title: Bi;
+  readonly body: Bi;
+  /** Exactly three illustrative rows. */
+  readonly samples: readonly [FleetSample, FleetSample, FleetSample];
+  /** 1–2 in-canvas labels on the parts this stop narrates. */
+  readonly callouts: readonly FleetCallout[];
+}
+
+export const FLEET_TOUR = {
+  kicker: "03 // FLEET TOUR",
+  h2: { ar: "جولة داخل حافلة متصلة", en: "A tour of a connected bus" },
+  // profile p12: the bus bundle + the component lists the other stops draw on
+  lead: {
+    ar: "ثماني محطات، من هوائي السطح إلى تطبيق أولياء الأمور. كل جهاز في هذه الجولة من كتالوج حلولنا نفسه.",
+    en: "Eight stops, from the roof antenna to the parents' app. Every device on this tour comes from our own solution catalogue.",
+  },
+  /** Mono badge over every sample block. */
+  sampleTag: "SAMPLE DATA",
+  sampleNote: {
+    ar: "قيم توضيحية للعرض فقط، وليست بيانات حية من مركبة حقيقية.",
+    en: "Illustrative values for display only, not live data from a real vehicle.",
+  },
+  /** Card links — real destinations only (no per-solution pages exist). */
+  links: {
+    details: { label: { ar: "استعرض الأجهزة", en: "See the devices" }, route: "products" },
+    ask: { label: { ar: "اسأل عن هذا الحل", en: "Ask about this" }, route: "requests" },
+  },
+  stops: [
+    {
+      // p12: Advanced / Ultimate GPS Tracker · p24: automatic cellular↔satellite
+      // failover, built for extreme temperatures, vibration, moisture, dust
+      id: "gps",
+      tag: "GPS · SAT FAILOVER",
+      rail: { ar: "الموقع والأقمار", en: "GPS & satellite" },
+      title: { ar: "تتبع لا ينقطع خارج التغطية", en: "Tracking that holds beyond coverage" },
+      body: {
+        ar: "جهاز تتبع GPS متقدم يحدد موقع الحافلة، ويتحول تلقائيًا بين الشبكة الخلوية والأقمار الصناعية بحسب التوفر، وهو مبني لتحمّل الحرارة والغبار والاهتزاز.",
+        en: "An advanced GPS tracker positions the bus and switches automatically between cellular and satellite networks as availability changes. It is built for heat, dust and vibration.",
+      },
+      samples: [
+        { label: { ar: "الشبكة", en: "Network" }, value: { ar: "خلوية", en: "Cellular" } },
+        { label: { ar: "السرعة", en: "Speed" }, value: { ar: "60 كم/س", en: "60 km/h" } },
+        { label: { ar: "المنطقة", en: "Area" }, value: { ar: "الرياض", en: "Riyadh" } },
+      ],
+      callouts: [
+        { part: "roof-antenna", tag: "GPS · SAT LINK" },
+        { part: "dash-unit", tag: "GPS TRACKER" },
+      ],
+    },
+    {
+      // p19: FMS gateway with advanced on-board diagnostics, or GPS device +
+      // external CANbus reader; platform analyses fuel consumption and CO2
+      id: "canbus",
+      tag: "CANBUS · FMS",
+      rail: { ar: "بيانات المحرك", en: "Engine data" },
+      title: { ar: "بيانات المحرك من لوحة القيادة", en: "Engine data, straight from the dashboard" },
+      body: {
+        ar: "بوابة FMS بنظام تشخيص متقدم، أو قارئ CAN bus خارجي مع جهاز التتبع، تقرأ بيانات المركبة لتحلل المنصة استهلاك الوقود وتقدّر انبعاثات CO₂.",
+        en: "An FMS gateway with on-board diagnostics, or an external CAN bus reader paired with the tracker, reads the vehicle's data so the platform can analyse fuel use and estimate CO₂ emissions.",
+      },
+      samples: [
+        { label: { ar: "المحرك", en: "Ignition" }, value: { ar: "يعمل", en: "On" } },
+        { label: { ar: "استهلاك الوقود", en: "Fuel use" }, value: { ar: "28 لتر/100 كم", en: "28 L/100 km" } },
+        { label: { ar: "تقدير CO₂ اليوم", en: "CO₂ estimate today" }, value: { ar: "70 كغ", en: "70 kg" } },
+      ],
+      callouts: [{ part: "can-port", tag: "CANBUS / FMS" }],
+    },
+    {
+      // p17: DMS — fatigue, yawning, distraction, calls, smoking, seatbelt,
+      // no-driver detection (= AI_EVENTS.dms)
+      id: "dms",
+      tag: "DMS CAMERA",
+      rail: { ar: "مراقبة السائق", en: "Driver camera" },
+      title: { ar: "عين على السائق داخل المقصورة", en: "An eye on the driver, inside the cab" },
+      body: {
+        ar: "كاميرا DMS بالذكاء الاصطناعي ترصد الإجهاد والتثاؤب والتشتت واستخدام الهاتف والتدخين وعدم ربط الحزام وغياب السائق.",
+        en: "An AI DMS camera detects fatigue, yawning, distraction, phone calls, smoking, an unfastened seatbelt and a missing driver.",
+      },
+      samples: [
+        { label: { ar: "الإجهاد", en: "Fatigue" }, value: { ar: "لا تنبيه", en: "No alert" } },
+        { label: { ar: "استخدام الهاتف", en: "Phone use" }, value: { ar: "لا تنبيه", en: "No alert" } },
+        { label: { ar: "حزام السائق", en: "Driver seatbelt" }, value: { ar: "مربوط", en: "Fastened" } },
+      ],
+      callouts: [{ part: "cabin-camera", tag: "DMS · IN-CABIN" }],
+    },
+    {
+      // p17: ADAS — lane departure, forward collision, following distance,
+      // pedestrian collision warnings (= AI_EVENTS.adas)
+      id: "adas",
+      tag: "ADAS CAMERA",
+      rail: { ar: "كاميرا الطريق", en: "Road camera" },
+      title: { ar: "تحذير مبكر على الطريق", en: "Early warnings on the road" },
+      body: {
+        ar: "كاميرا ADAS أمامية تنبّه عند مغادرة المسار، وخطر الاصطدام الأمامي، وقِصر مسافة التتابع، وخطر الاصطدام بالمشاة.",
+        en: "A forward ADAS camera warns of lane departure, forward collision, short following distance and pedestrian collision risk.",
+      },
+      samples: [
+        { label: { ar: "المسار", en: "Lane" }, value: { ar: "ضمن المسار", en: "In lane" } },
+        { label: { ar: "مسافة التتابع", en: "Following distance" }, value: { ar: "آمنة", en: "Safe" } },
+        { label: { ar: "الاصطدام الأمامي", en: "Forward collision" }, value: { ar: "لا تنبيه", en: "No alert" } },
+      ],
+      callouts: [{ part: "road-camera", tag: "ADAS · ROAD-FACING" }],
+    },
+    {
+      // p12: RFID Reader + RFID Tag · p16: Driver Identification
+      id: "driver-id",
+      tag: "RFID · DRIVER ID",
+      rail: { ar: "هوية السائق", en: "Driver ID" },
+      title: { ar: "كل رحلة باسم سائقها", en: "Every trip, tied to its driver" },
+      body: {
+        ar: "قارئ وبطاقة RFID يتعرفان على السائق عند بدء الرحلة، فتُسجَّل كل رحلة باسم السائق الصحيح.",
+        en: "An RFID reader and tag identify the driver at the start of a trip, so every trip is recorded against the right driver.",
+      },
+      samples: [
+        { label: { ar: "السائق", en: "Driver" }, value: { ar: "سائق 07", en: "Driver 07" } },
+        { label: { ar: "البطاقة", en: "Card" }, value: { ar: "تم التعرف", en: "Recognised" } },
+        { label: { ar: "بداية الوردية", en: "Shift start" }, value: { ar: "06:30", en: "06:30" } },
+      ],
+      callouts: [{ part: "rfid-reader", tag: "RFID READER" }],
+    },
+    {
+      // p12: Door open/close · Seat belt / door sensor · p16: seat belt usage
+      id: "doors",
+      tag: "DOOR · SEATBELT",
+      rail: { ar: "الأبواب والأحزمة", en: "Doors & belts" },
+      title: { ar: "الأبواب والأحزمة تحت المراقبة", en: "Doors and seatbelts, accounted for" },
+      body: {
+        ar: "حساسات فتح وإغلاق الأبواب وحساسات حزام الأمان ترسل حالتها إلى المنصة طوال الرحلة.",
+        en: "Door open/close sensors and seatbelt sensors report their state to the platform throughout the trip.",
+      },
+      samples: [
+        { label: { ar: "الباب الأمامي", en: "Front door" }, value: { ar: "مغلق", en: "Closed" } },
+        { label: { ar: "الباب الخلفي", en: "Rear door" }, value: { ar: "مغلق", en: "Closed" } },
+        { label: { ar: "الأحزمة", en: "Seatbelts" }, value: { ar: "مربوطة", en: "Fastened" } },
+      ],
+      callouts: [
+        { part: "door-front", tag: "DOOR SENSOR" },
+        { part: "seat-row", tag: "SEATBELT SENSOR" },
+      ],
+    },
+    {
+      // p12: Panic Button · Immobilizer
+      id: "safety",
+      tag: "SOS · IMMOBILIZER",
+      rail: { ar: "الطوارئ والإيقاف", en: "Panic & immobilizer" },
+      title: { ar: "زر طوارئ ومانع تشغيل", en: "A panic button and an immobilizer" },
+      body: {
+        ar: "زر طوارئ في متناول السائق يرسل تنبيهًا إلى المنصة، ومانع تشغيل يحمي المركبة.",
+        en: "A panic button within the driver's reach sends an alert to the platform, and an immobilizer protects the vehicle.",
+      },
+      samples: [
+        { label: { ar: "زر الطوارئ", en: "Panic button" }, value: { ar: "جاهز", en: "Ready" } },
+        { label: { ar: "مانع التشغيل", en: "Immobilizer" }, value: { ar: "غير مفعّل", en: "Not engaged" } },
+        { label: { ar: "تنبيهات اليوم", en: "Alerts today" }, value: { ar: "0", en: "0" } },
+      ],
+      callouts: [
+        { part: "panic-button", tag: "PANIC BUTTON" },
+        { part: "immobilizer", tag: "IMMOBILIZER" },
+      ],
+    },
+    {
+      // p12: Bus Tracking & IVMS = Advanced GPS Tracker + IVMS Cameras
+      // (ADAS-DMS) + Driver/Parents/Teacher App · p16: 15 violations,
+      // 25+ alarm conditions. (Kingdom coverage is a p2 COMPANY claim and
+      // is deliberately NOT attached to the alarm capability.)
+      id: "app",
+      tag: "APP · PLATFORM",
+      rail: { ar: "التطبيق والخريطة", en: "App & map" },
+      title: { ar: "تطبيقات للسائق وأولياء الأمور والمعلم", en: "Apps for the driver, parents and teacher" },
+      body: {
+        ar: "حل تتبع الحافلات و IVMS يجمع جهاز التتبع المتقدم وكاميرات IVMS وتطبيقات السائق وأولياء الأمور والمعلم، فيما ترصد المنصة 15 نوعًا من المخالفات وأكثر من 25 حالة تنبيه.",
+        en: "Our bus tracking & IVMS solution brings together the advanced tracker, IVMS cameras and apps for the driver, parents and teacher, while the platform covers 15 violation types and 25+ alarm conditions.",
+      },
+      samples: [
+        { label: { ar: "الرحلة", en: "Trip" }, value: { ar: "في الطريق", en: "On route" } },
+        { label: { ar: "تنبيهات اليوم", en: "Alerts today" }, value: { ar: "0", en: "0" } },
+        { label: { ar: "المنطقة", en: "Region" }, value: { ar: "الرياض", en: "Riyadh" } },
+      ],
+      callouts: [{ part: "whole-bus", tag: "15 VIOLATIONS · 25+ ALARMS" }],
+    },
+  ],
+} as const satisfies {
+  kicker: string;
+  h2: Bi;
+  lead: Bi;
+  sampleTag: string;
+  sampleNote: Bi;
+  links: { details: { label: Bi; route: Route }; ask: { label: Bi; route: Route } };
+  stops: readonly FleetStop[];
+};
+
 /* ── Products page ──────────────────────────────────────────────────── */
 
 /** FMC130 — the compact vehicle terminal. Its GLB ships four REAL part
@@ -484,53 +780,29 @@ export const FMC130_CALLOUTS: readonly PartCallout[] = [
   },
 ];
 
-/** FMC920 — the plug-and-track unit. Its GLB splits into the sealed unit,
- *  the vehicle power harness coiled behind it and the quick connector
- *  pieces — the exploded view reads as the unit unplugging from its
- *  install harness. Same [TODO] rule as above. */
-export const FMC920_CALLOUTS: readonly PartCallout[] = [
-  {
-    id: "f920-unit",
-    tag: "TRACKING UNIT",
-    desc: { ar: "وحدة التتبع المدمجة", en: "The sealed tracking unit" },
-    spec: "[TODO] SPEC",
-  },
-  {
-    id: "f920-harness",
-    tag: "POWER HARNESS",
-    desc: { ar: "ضفيرة التوصيل بطاقة المركبة", en: "Vehicle power wiring harness" },
-    spec: "[TODO] SPEC",
-  },
-  {
-    id: "f920-plug",
-    tag: "QUICK CONNECTOR",
-    desc: { ar: "موصل سريع الفصل للتركيب", en: "Quick-release install connector" },
-    spec: "[TODO] SPEC",
-  },
-];
-
-/** FMC920 (redesigned) — the dual-state asset baked from 3d_model/FMC920_new:
- *  a closed `assembled` mesh plus a REAL three-layer teardown (front housing
+/** FMC920 — THE FMC920 since Gate 10: the dual-state asset baked from
+ *  3d_model/FMC920_new (the original single-state product was deleted). A
+ *  closed `assembled` mesh plus a REAL three-layer teardown (front housing
  *  with the device label plate, the main circuit board, the sealed back
  *  housing carrying the power harness — all three visible in the source
  *  renders, no invented component names). Only three layers exist, so the
  *  labels narrate layers, not components; every spec is [TODO] until the
  *  content owner supplies real figures. */
-export const FMC920NEW_CALLOUTS: readonly PartCallout[] = [
+export const FMC920_CALLOUTS: readonly PartCallout[] = [
   {
-    id: "f920n-front",
+    id: "f920-front",
     tag: "FRONT HOUSING",
     desc: { ar: "الغطاء الأمامي — يحمل لوحة بيانات الجهاز", en: "Front housing — carries the device label plate" },
     spec: "[TODO] SPEC",
   },
   {
-    id: "f920n-board",
+    id: "f920-board",
     tag: "CIRCUIT BOARD",
     desc: { ar: "اللوحة الإلكترونية الرئيسية", en: "The main circuit board" },
     spec: "[TODO] SPEC",
   },
   {
-    id: "f920n-back",
+    id: "f920-back",
     tag: "BACK HOUSING",
     desc: { ar: "الغطاء الخلفي مع ضفيرة التوصيل", en: "Back housing with the power harness" },
     spec: "[TODO] SPEC",
@@ -565,27 +837,31 @@ export const GALILEOSKY_CALLOUTS: readonly PartCallout[] = [
   },
 ];
 
-/** Galileosky 10 — a single merged mesh with no part split, so it gets a
- *  static presentation with a gentle turn rather than a faked teardown.
- *  These rows are spec-table placeholders only; they anchor nothing in 3D
- *  and every one is a [TODO] awaiting real figures. */
+/** Galileosky 10 — Gate 10's NEW dual-state asset (3d_model/
+ *  galileosky10_new): a closed `assembled` mesh plus a REAL four-part
+ *  teardown authored as an opened vertical stack. The four nodes are
+ *  physically: the base tray (root.0), the mid deck (root.1) and two top
+ *  layers (root.2 / root.3). Descriptions name only what the baked
+ *  renders show (confirmed against the exploded showroom render and the
+ *  posters); every spec is [TODO] until the content owner supplies
+ *  figures. */
 export const GALILEOSKY10_CALLOUTS: readonly PartCallout[] = [
   {
-    id: "gsky10-spec-1",
-    tag: "[TODO] SPEC ROW 1",
-    desc: { ar: "[TODO] وصف المواصفة الأولى", en: "[TODO] First specification" },
+    id: "gsky10-base",
+    tag: "BASE TRAY",
+    desc: { ar: "القاعدة السفلية للوحدة", en: "The unit's base tray" },
     spec: "[TODO] SPEC",
   },
   {
-    id: "gsky10-spec-2",
-    tag: "[TODO] SPEC ROW 2",
-    desc: { ar: "[TODO] وصف المواصفة الثانية", en: "[TODO] Second specification" },
+    id: "gsky10-mid",
+    tag: "MID DECK",
+    desc: { ar: "الطبقة الوسطى — اللوحة الإلكترونية", en: "The mid deck — the circuit board" },
     spec: "[TODO] SPEC",
   },
   {
-    id: "gsky10-spec-3",
-    tag: "[TODO] SPEC ROW 3",
-    desc: { ar: "[TODO] وصف المواصفة الثالثة", en: "[TODO] Third specification" },
+    id: "gsky10-top",
+    tag: "TOP COVER",
+    desc: { ar: "الغطاء العلوي بشريط الحالة المضيء", en: "The top cover with the glowing status strip" },
     spec: "[TODO] SPEC",
   },
 ];
@@ -654,36 +930,26 @@ export const PRODUCTS: readonly Product[] = [
     tag: "[TODO] TAG LINE",
     kickerLabel: "VEHICLE TERMINAL",
     blurb: {
-      ar: "[TODO] وصف تعريفي قصير لجهاز FMC130 — مرّر للأسفل لتفكيك الجهاز قطعةً قطعة.",
-      en: "[TODO] Short introduction for the FMC130 terminal — scroll to take the unit apart piece by piece.",
+      ar: "[TODO] وصف تعريفي قصير لجهاز FMC130 — مرّر للأسفل لتدوير الجهاز واستعراضه من كل جانب.",
+      en: "[TODO] Short introduction for the FMC130 terminal — scroll to turn the unit and view every side.",
     },
     callouts: FMC130_CALLOUTS,
   },
   {
+    // THE FMC920 since Gate 10 — the redesigned dual-state model promoted
+    // over the deleted original. Its GLB carries BOTH states: the closed
+    // unit plus the three-layer teardown, cross-faded by the explode
+    // toggle (FmcDevice's dual-state mode). Presented with Galileosky 10
+    // in the paired V2 teardown on its detail page.
     id: "fmc920",
     name: { ar: "جهاز FMC920", en: "FMC920 Tracker" },
     tag: "[TODO] TAG LINE",
     kickerLabel: "COMPACT TRACKER",
     blurb: {
-      ar: "[TODO] وصف تعريفي قصير لجهاز FMC920 — مرّر للأسفل لفصل الوحدة عن ضفيرة التوصيل.",
-      en: "[TODO] Short introduction for the FMC920 tracker — scroll to unplug the unit from its install harness.",
+      ar: "[TODO] وصف تعريفي قصير لجهاز FMC920 — مرّر للأسفل لتفكيك الجهاز قطعةً قطعة.",
+      en: "[TODO] Short introduction for the FMC920 tracker — scroll to take the unit apart piece by piece.",
     },
     callouts: FMC920_CALLOUTS,
-  },
-  {
-    // The redesigned FMC920 — an ADDITIONAL product beside the original
-    // (which stays exactly as it is). Its GLB carries BOTH states: the
-    // closed unit plus the three-layer teardown, cross-faded by the
-    // explode toggle (FmcDevice's dual-state mode).
-    id: "fmc920-new",
-    name: { ar: "جهاز FMC920 الجديد", en: "FMC920 Tracker (new)" },
-    tag: "[TODO] TAG LINE",
-    kickerLabel: "[TODO] FMC920 NEW",
-    blurb: {
-      ar: "[TODO] وصف تعريفي قصير لجهاز FMC920 الجديد — مرّر للأسفل لتفكيك الجهاز قطعةً قطعة.",
-      en: "[TODO] Short introduction for the new FMC920 — scroll to take the unit apart piece by piece.",
-    },
-    callouts: FMC920NEW_CALLOUTS,
   },
   {
     id: "galileosky",
@@ -691,8 +957,8 @@ export const PRODUCTS: readonly Product[] = [
     tag: "[TODO] TAG LINE",
     kickerLabel: "[TODO] GALILEOSKY",
     blurb: {
-      ar: "[TODO] وصف تعريفي قصير لجهاز Galileosky — مرّر للأسفل لتفكيك الجهاز قطعةً قطعة.",
-      en: "[TODO] Short introduction for the Galileosky terminal — scroll to take the unit apart piece by piece.",
+      ar: "[TODO] وصف تعريفي قصير لجهاز Galileosky — مرّر للأسفل لتدوير الجهاز واستعراضه من كل جانب.",
+      en: "[TODO] Short introduction for the Galileosky terminal — scroll to turn the unit and view every side.",
     },
     callouts: GALILEOSKY_CALLOUTS,
   },
@@ -702,8 +968,8 @@ export const PRODUCTS: readonly Product[] = [
     tag: "[TODO] TAG LINE",
     kickerLabel: "[TODO] GALILEOSKY 10",
     blurb: {
-      ar: "[TODO] وصف تعريفي قصير لجهاز Galileosky 10.",
-      en: "[TODO] Short introduction for the Galileosky 10.",
+      ar: "[TODO] وصف تعريفي قصير لجهاز Galileosky 10 — مرّر للأسفل لتفكيك الجهاز قطعةً قطعة.",
+      en: "[TODO] Short introduction for the Galileosky 10 — scroll to take the unit apart piece by piece.",
     },
     callouts: GALILEOSKY10_CALLOUTS,
   },
@@ -720,6 +986,107 @@ export const VISIBLE_PRODUCTS: readonly Product[] = PRODUCTS.filter((p) => p.hid
  *  the same path as `#/products/not-a-thing` and lands on the sequence. */
 export function isVisibleProductId(value: string): value is ProductId {
   return VISIBLE_PRODUCTS.some((p) => p.id === value);
+}
+
+/* ── The V2 teardown pair (Gate 10) ──────────────────────────────────────
+   DOM-side data for the paired presentation — lives HERE (three-free) so
+   ProductsPage never imports from the 3D graph. The sanitized part keys
+   must match FmcDevice's CONFIGS (partKey convention: lowercase
+   alphanumerics of the node name). */
+
+export type PairId = "fmc920" | "galileosky10";
+
+export function isPairId(id: ProductId): id is PairId {
+  return id === "fmc920" || id === "galileosky10";
+}
+
+/** Who stands beside whom on the pair pages. */
+export const PAIR_SIBLING: Record<PairId, PairId> = {
+  fmc920: "galileosky10",
+  galileosky10: "fmc920",
+};
+
+/** Narration order of the V2 steps: opening sequence per device (front →
+ *  board → back for the FMC920; top → mid → base for the Galileosky 10). */
+const PAIR_NARRATION: Record<PairId, ReadonlyArray<{ key: string; calloutId: string }>> = {
+  fmc920: [
+    { key: "root1", calloutId: "f920-front" },
+    { key: "root0", calloutId: "f920-board" },
+    { key: "root2", calloutId: "f920-back" },
+  ],
+  galileosky10: [
+    { key: "root2", calloutId: "gsky10-top" },
+    { key: "root1", calloutId: "gsky10-mid" },
+    { key: "root0", calloutId: "gsky10-base" },
+  ],
+};
+
+export interface PairStep {
+  /** Sanitized node key — what `pairShow.focus` carries to the canvas. */
+  readonly key: string;
+  readonly callout: PartCallout;
+}
+
+/** The ordered narrated steps for one pair product (intro step excluded —
+ *  the page prepends it). */
+export function pairSteps(id: PairId): readonly PairStep[] {
+  const product = PRODUCTS.find((p) => p.id === id);
+  if (product === undefined) return [];
+  const out: PairStep[] = [];
+  for (const n of PAIR_NARRATION[id]) {
+    const callout = product.callouts.find((c) => c.id === n.calloutId);
+    if (callout !== undefined) out.push({ key: n.key, callout });
+  }
+  return out;
+}
+
+/* ── The long products page's shape (Gate 11) ────────────────────────────
+   Which product each section stages, in scroll order. Lives here (and so
+   stays three-free) because both the DOM page and the canvas need it. The
+   V1 process section's mapping is the owner's: the tracker leads stops
+   01–02 and the Smart City system takes over for 03–04. */
+
+/** The five sections, in document order. Headings are EXISTING strings —
+ *  see each entry's `heading` note; Gate 11 authored no new copy. */
+export const PAGE_SECTIONS = [
+  { id: "intro", products: [] as readonly ProductId[] },
+  { id: "process", products: ["tracker", "tracker", "city", "city"] as readonly ProductId[] },
+  { id: "devices", products: ["fmc130", "galileosky"] as readonly ProductId[] },
+  { id: "inside", products: ["fmc920", "galileosky10"] as readonly ProductId[] },
+  { id: "cta", products: [] as readonly ProductId[] },
+] as const;
+
+/** §4's narration, in order: each band is one device's one layer. The
+ *  `key`s are FmcDevice's sanitized node keys; `owner` tells a mount
+ *  whether the step is about IT (only the owner ghosts). */
+export function insideBands(): ReadonlyArray<{
+  readonly owner: PairId;
+  readonly key: string;
+  readonly callout: PartCallout;
+}> {
+  const out: Array<{ owner: PairId; key: string; callout: PartCallout }> = [];
+  for (const owner of ["fmc920", "galileosky10"] as const) {
+    for (const step of pairSteps(owner)) out.push({ owner, key: step.key, callout: step.callout });
+  }
+  return out;
+}
+
+/** Retired product ids → their successors. Gate 10 deleted the original
+ *  FMC920 and promoted the redesigned model to its id; links minted while
+ *  both existed ("fmc920-new" — the ONE allowed occurrence of that string
+ *  in the codebase) must keep landing somewhere sensible. Applied by every
+ *  reader of a product id from a URL (router detail segment, showroom
+ *  `?p=`, the requests form's `?product=`). */
+const PRODUCT_ALIASES: Readonly<Record<string, ProductId>> = {
+  "fmc920-new": "fmc920",
+};
+
+/** Resolve a URL-supplied product id: alias first, then visibility.
+ *  Returns null for anything that is not a visible product. */
+export function resolveProductId(value: string | null): ProductId | null {
+  if (value === null) return null;
+  const mapped = PRODUCT_ALIASES[value] ?? value;
+  return isVisibleProductId(mapped) ? mapped : null;
 }
 
 /** The showroom's three short feature lines: capability chips when the
@@ -746,12 +1113,10 @@ export const PRODUCTS_PAGE = {
     ar: "عتاد يغطي المركبة والمدينة — اختر منتجًا لاستكشافه ثلاثي الأبعاد.",
     en: "Hardware covering vehicle and city — pick a product to inspect it in 3D.",
   },
+  /** Gate 11: no longer a control's a11y name — this is §3's HEADING on
+   *  the long page ("choose the device"), reused rather than re-authored. */
   switchLabel: { ar: "اختيار المنتج", en: "Select product" },
   specsTitle: { ar: "المواصفات", en: "Specifications" },
-  /** Browse → detail, and the way back. UI chrome for the two new
-   *  controls; no product copy is implied by either. */
-  detailsCta: { ar: "عرض التفاصيل", en: "View details" },
-  backCta: { ar: "العودة إلى المنتجات", en: "Back to products" },
   /** Scroll invitation + a11y name for the FMC exploded-view track. */
   explodeCue: { ar: "مرّر لتفكيك الجهاز — والعودة تعيد تجميعه", en: "Scroll to take it apart — scroll back to reassemble" },
   viewerLabel: { ar: "عرض ثلاثي الأبعاد تفاعلي يتفكك مع التمرير", en: "Interactive 3D exploded view driven by scroll" },
@@ -759,6 +1124,66 @@ export const PRODUCTS_PAGE = {
    *  layer failed and the still render is all there is to see. While the
    *  live canvas is up the poster is pure decoration and keeps alt="". */
   posterAlt: { ar: "صورة ثلاثية الأبعاد للمنتج", en: "3D product render" },
+
+  /* ── Gate 10 presentation chrome (UI microcopy, not product claims) ── */
+  /** V2 paired-teardown section. */
+  pair: {
+    kicker: "INSIDE THE DEVICES",
+    heading: { ar: "داخل الجهاز، طبقةً طبقة", en: "Inside the device, layer by layer" },
+    /** Step 0 — the assembled state, before any layer narration. */
+    introTitle: { ar: "الجهاز كما يصلك", en: "The device as it arrives" },
+    introDesc: {
+      ar: "وحدة مُدمجة تُركَّب وتعمل — مرّر لنفتحها طبقةً طبقة.",
+      en: "A compact unit, installed and running — scroll to open it layer by layer.",
+    },
+    /** Caption under the sibling device / poster. */
+    siblingLabel: { ar: "يُعرض معه", en: "Shown alongside" },
+    siblingCta: { ar: "استكشف هذا الجهاز", en: "Explore this device" },
+    cue: { ar: "مرّر لفتح الجهاز — والعودة تعيد إغلاقه", en: "Scroll to open it — scroll back to close" },
+  },
+  /** V3 scroll-rotate presentation. */
+  v3: {
+    cue: { ar: "مرّر لتدوير الجهاز", en: "Scroll to turn the device" },
+    siblingTabsLabel: { ar: "أجهزة أخرى", en: "Other devices" },
+  },
+  /** V1 process pages (tracker + smart city). The four step labels are
+   *  DERIVED from profile p3 («حلول متكاملة تشمل مكونات الأجهزة والمنصات
+   *  الإلكترونية وخدمات التركيب والتطوير والإدارة») — flagged for owner
+   *  sign-off; V1's own mock copy is not used. */
+  process: {
+    kicker: "HOW IT WORKS",
+    heading: { ar: "من الجهاز إلى المنصة، خطوةً خطوة", en: "From device to platform, step by step" },
+    steps: [
+      {
+        title: { ar: "مكونات الأجهزة", en: "The hardware" },
+        desc: {
+          ar: "عتاد التتبع والمستشعرات المناسبة لحالتك — من قائمة مكونات الحلول في ملف الشركة.",
+          en: "The tracking hardware and sensors your case needs — from the profile's solution component lists.",
+        },
+      },
+      {
+        title: { ar: "التركيب", en: "Installation" },
+        desc: {
+          ar: "خدمات التركيب ضمن الحل المتكامل، في موقعك.",
+          en: "Installation services as part of the integrated solution, on your site.",
+        },
+      },
+      {
+        title: { ar: "الربط بالمنصة", en: "Platform connection" },
+        desc: {
+          ar: "المنصات الإلكترونية التي تجمع البيانات وتعرضها في الوقت الفعلي.",
+          en: "The electronic platforms that collect and present the data in real time.",
+        },
+      },
+      {
+        title: { ar: "الإدارة والتطوير", en: "Management & development" },
+        desc: {
+          ar: "خدمات الإدارة والتطوير المستمرة ضمن الحل.",
+          en: "Ongoing management and development services within the solution.",
+        },
+      },
+    ],
+  },
 } as const;
 
 /* ── Technical Support page ─────────────────────────────────────────── */

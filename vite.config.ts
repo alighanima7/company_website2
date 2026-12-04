@@ -4,26 +4,23 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
 import type { Plugin } from "vite";
 
+import { HERO_MEDIA_DEFAULT, PRELAUNCH_NOINDEX } from "./src/launchFlags";
+
 /* ══════════════════════════════════════════════════════════════════════════
    DEPLOYMENT SWITCHES — see the "Deployment and launch" section in README.md
    ══════════════════════════════════════════════════════════════════════════ */
 
-/**
- * PRE-LAUNCH SEARCH BLOCK.
- *
- * While true, the build stamps `<meta name="robots" content="noindex,
- * nofollow">` into index.html and emits a `robots.txt` that disallows
- * everything. Flip to false at launch.
- *
- * This flag only drives the two HOST-INDEPENDENT pieces, because they are
- * produced by this build. The matching `X-Robots-Tag` HTTP header lives in
- * two static config files the build never reads — `public/_headers`
- * (Cloudflare Pages, the real host) and `vercel.json` (the phone-test
- * preview) — so launching means editing those too.
- *
- * `npm run check:launch` verifies all four agree and fails if they do not.
- */
-const PRELAUNCH_NOINDEX = true;
+/* PRELAUNCH_NOINDEX, WATERMARKED_DEMO_CLIP and HERO_MEDIA_DEFAULT now live
+   together in src/launchFlags.ts — they have to be flipped together, and
+   `check:launch` enforces the relationship between them. This file only
+   consumes them.
+
+   PRELAUNCH_NOINDEX still drives only the two HOST-INDEPENDENT pieces (the
+   meta tag and robots.txt, both produced by this build). The matching
+   `X-Robots-Tag` lives in two static files the build never reads —
+   `public/_headers` (Cloudflare Pages, the real host) and `vercel.json`
+   (the phone-test preview) — so launching means editing those too, and
+   `npm run check:launch` fails if the four ever disagree. */
 
 /**
  * Canonical public origin, no trailing slash. ONE place: substituted into
@@ -34,28 +31,33 @@ const PRELAUNCH_NOINDEX = true;
 const SITE_ORIGIN = "https://companywebsite2-sage.vercel.app";
 
 /**
- * HERO MEDIA SWITCH — production safety for the watermarked hero clip.
+ * HERO MEDIA SWITCH - which hero the build ships.
  *
  * The Home hero can play a looping control-room video (public/media/, built by
- * `npm run video`). While the source clip carries a third-party generator
- * watermark it is NOT for public release, so TWO independent locks keep it out
- * of production, either of which is sufficient on its own:
+ * `npm run video`). Those files are TRACKED in git and the switch defaults to
+ * ON, so an ordinary deploy from main plays the video with no dashboard
+ * setting anywhere.
  *
- *   1. public/media/ is gitignored, so the bytes never reach the repo — and a
- *      Cloudflare Pages build from a clean clone has nothing to copy.
- *   2. This flag, read from .env.local (also gitignored), defaults to OFF, so
- *      the committed build does not even REFERENCE /media/.
+ * The clip currently in public/media/ is the WATERMARKED DEMO. What keeps that
+ * safe is not this switch but WATERMARKED_DEMO_CLIP in src/launchFlags.ts,
+ * which `npm run check:launch` (section 9) ties to the noindex block: while the
+ * marker is true the site cannot be launched. See docs/HERO_MEDIA.md.
+ *
+ * HERO_MEDIA from the environment still overrides the default - Vite applies
+ * `process.env` after every .env file - which is how the plate-only path is
+ * verified:
+ *
+ *     HERO_MEDIA=0 npm run build
  *
  * It is exposed as a `define` rather than through `import.meta.env` on purpose:
  * a literal `false` lets esbuild/Rollup dead-code-eliminate the whole media
- * branch, so the shipped JS carries no /media/ string at all. `npm run
- * check:launch` fails if that ever stops being true — a build that references
- * /media/ without shipping dist/media/ would 404 in production.
+ * branch, so that build's JS carries no /media/ string at all. `check:launch`
+ * section 7 fails on the incoherent case - a build that REFERENCES /media/
+ * without shipping dist/media/, which would 404 in production.
  *
  * With the flag off the hero renders its CSS plate instead: a complete,
- * shippable composition with the 3D logo on the identical anchor.
- *
- * Turn it on locally with a one-line .env.local:   HERO_MEDIA=1
+ * shippable composition with the 3D logo on the identical anchor. A runtime
+ * 404 on either file falls back to the same plate.
  */
 
 /** Build-time metadata: origin substitution + the pre-launch robots block. */
@@ -88,7 +90,7 @@ function deploymentMeta(): Plugin {
         type: "asset",
         fileName: "robots.txt",
         source: PRELAUNCH_NOINDEX
-          ? "# Pre-launch: the site is not ready to be indexed.\n# Flip PRELAUNCH_NOINDEX in vite.config.ts at launch.\nUser-agent: *\nDisallow: /\n"
+          ? "# Pre-launch: the site is not ready to be indexed.\n# Flip PRELAUNCH_NOINDEX in src/launchFlags.ts at launch.\nUser-agent: *\nDisallow: /\n"
           : "User-agent: *\nAllow: /\n",
       });
     },
@@ -113,15 +115,28 @@ function gitCommit(): string {
 }
 
 export default defineConfig(({ mode }) => {
-  // Empty prefix: HERO_MEDIA is a BUILD switch, not a client env var, so it
-  // deliberately carries no VITE_ prefix and reaches the app only through the
-  // `define` below.
+  /* Empty prefix: HERO_MEDIA is a BUILD switch, not a client env var, so it
+     deliberately carries no VITE_ prefix and reaches the app only through
+     the `define` below.
+
+     The DEFAULT comes from src/launchFlags.ts, not from a committed `.env`
+     — a tracked env file is somewhere secrets eventually get added. An
+     explicit value still wins, because Vite applies `process.env` after
+     every `.env` file (verified in vite/dist/node/chunks/config.js), so
+
+         HERO_MEDIA=0 npm run build
+
+     is still the plate-only build used to verify the no-media path, and a
+     hosting platform variable overrides the default the same way without
+     anyone needing to set one for the normal case. */
   const env = loadEnv(mode, process.cwd(), "");
-  const heroMedia = env["HERO_MEDIA"] === "1";
+  const raw = env["HERO_MEDIA"];
+  const heroMedia = raw === undefined || raw === "" ? HERO_MEDIA_DEFAULT : raw === "1";
+  const source = raw === undefined || raw === "" ? "default" : "env";
   console.log(
     heroMedia
-      ? "  HERO_MEDIA ON  - the hero plays public/media/ (LOCAL ONLY, never commit)"
-      : "  HERO_MEDIA OFF - the hero renders its CSS plate (the deployable default)",
+      ? `  HERO_MEDIA ON  (${source}) - the hero plays public/media/; the shipped clip is the WATERMARKED demo`
+      : `  HERO_MEDIA OFF (${source}) - the hero renders its CSS plate`,
   );
 
   return {

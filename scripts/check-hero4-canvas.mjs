@@ -22,7 +22,11 @@
  * the run reports its own noise floor (same build, twice) so a non-zero diff
  * can be read against it rather than guessed at.
  *
- * Usage: node scripts/check-hero4-canvas.mjs <distA> <distB>
+ * Usage: npm run compare:hero:canvas -- <distA> <distB>
+ *    or: node scripts/check-hero4-canvas.mjs <distA> <distB>
+ *
+ * A before/after COMPARISON of two builds, not a self-contained check — so
+ * its npm entry is `compare:hero:canvas`, outside the `check:*` set.
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -32,7 +36,9 @@ import sharp from "sharp";
 const CWD = process.cwd();
 const [, , DIST_A, DIST_B] = process.argv;
 if (DIST_A === undefined || DIST_B === undefined) {
-  console.error("usage: node scripts/check-hero4-canvas.mjs <distA> <distB>");
+  console.error(
+    "usage: npm run compare:hero:canvas -- <distA> <distB>   (two built dist folders to compare)",
+  );
   process.exit(2);
 }
 
@@ -80,7 +86,6 @@ const CELLS = [
   ["requests", "#/requests-about", 0],
   ["p-fmc130", "#/products?p=fmc130", 0],
   ["p-fmc920", "#/products?p=fmc920", 0],
-  ["p-fmc920-new", "#/products?p=fmc920-new", 0],
   ["p-galileosky", "#/products?p=galileosky", 0],
   ["p-galileosky10", "#/products?p=galileosky10", 0],
   ["p-tracker", "#/products?p=tracker", 0],

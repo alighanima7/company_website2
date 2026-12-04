@@ -158,30 +158,40 @@ The Home hero composites a looping night-control-room clip behind the 3D brand
 mark. The media is built by `npm run video` from `3d_model/background.mp4`
 into `public/media/` (an H.264 MP4 plus a WebP poster, ~490 kB together).
 
-**The clip currently in `3d_model/` carries a third-party generator watermark,
-so it is NOT for public release.** The site auto-deploys from `main`, so two
-independent locks keep it out of production — either one is sufficient:
+> **The clip currently shipping is a WATERMARKED DEMO**, tracked in git on
+> purpose so the site can be shown to the company. The site is held out of
+> search for exactly as long as that is true, and `npm run check:launch`
+> **fails** if anyone tries to launch without replacing it.
+>
+> **Full details, and the replacement procedure: [docs/HERO_MEDIA.md](docs/HERO_MEDIA.md).**
 
-1. **`public/media/` is gitignored.** The bytes never enter the repo, so a
-   Cloudflare Pages build from a clean clone has nothing to copy.
-2. **`HERO_MEDIA` defaults to OFF.** The switch is read from `.env.local`
-   (also gitignored) by `vite.config.ts` and injected as a `define`, so a
-   literal `false` lets the bundler **dead-code-eliminate** the media branch:
-   the committed build contains no `/media/` reference at all.
+This reverses the earlier arrangement, where `public/media/` was gitignored
+and the switch defaulted to OFF. The locks are now:
 
-With the switch off the hero renders its **CSS plate** — a complete, shippable
-composition carrying the 3D logo on the identical anchor. The video is purely
-an upgrade, and at runtime a 404 on either file falls back to the same plate.
+1. **`WATERMARKED_DEMO_CLIP`** in `src/launchFlags.ts` marks the shipped clip
+   as the demo, and `check:launch` section 9 fails if the marker is true and
+   any of the four noindex layers is missing — the flag itself, `robots.txt`,
+   the `<meta name="robots">` tag, and `X-Robots-Tag` in both header files.
+2. **No committed `.env`.** `HERO_MEDIA_DEFAULT` in `src/launchFlags.ts` is
+   the default (on). A tracked env file is where secrets eventually get
+   added, so section 10 fails on one without a `# PUBLIC FLAGS ONLY, NO
+   SECRETS` banner or with a credential-shaped name.
 
-To enable it locally, create a one-line `.env.local`:
+An explicit value still overrides the default, because Vite applies
+`process.env` after every `.env` file:
 
+```bash
+HERO_MEDIA=0 npm run build     # the plate-only build, for verification
 ```
-HERO_MEDIA=1
-```
 
-`npm run build` prints which state it used, and `npm run check:launch` step 7
-**fails** if a build references `/media/` without shipping the files — which is
-also how you would find out that the dead-code elimination had stopped working.
+With the switch off the hero renders its **CSS plate** — a complete,
+shippable composition carrying the 3D logo on the identical anchor. The video
+is purely an upgrade, and at runtime a 404 on either file falls back to the
+same plate.
+
+`npm run build` prints which state it used and where it came from
+(`default` or `env`), and `check:launch` section 7 fails if a build
+references `/media/` without shipping the files.
 
 ### Replacing the clip with a licensed export
 
@@ -192,10 +202,14 @@ also how you would find out that the dead-code elimination had stopped working.
 3. `npm run video -- --measure` — re-fits the holographic platform's rim
    ellipse and prints a paste-ready constants block for `src/heroAnchor.ts`.
    Only needed if the new clip's framing differs.
-4. Delete the **`public/media/`** line from `.gitignore` (keep `.env*.local`
-   ignored — that is the switch's home, not a launch toggle), then commit the
-   media and set `HERO_MEDIA=1` in the deployment environment.
-5. `npm run check:launch` must still report PASS.
+4. Commit the two replaced files in `public/media/` — they are tracked, and
+   nothing needs to be set in the deployment environment.
+5. Set `WATERMARKED_DEMO_CLIP = false` in `src/launchFlags.ts`, **in the
+   same commit**.
+6. `npm run check:launch` — PASS, and the watermark warning is gone.
+7. The demo's bytes stay in git history and remain downloadable from the
+   **public** GitHub repo until purged; see the last section of
+   [docs/HERO_MEDIA.md](docs/HERO_MEDIA.md).
 
 **The watermark is never removed, blurred, cropped out or covered.** The
 pipeline treats the current file as unshippable rather than editing it. (For
@@ -206,7 +220,8 @@ at bottom-right and an "AI" badge at top-left.)
 
 | File | Read by | Controls |
 | --- | --- | --- |
-| `vite.config.ts` | the build | `PRELAUNCH_NOINDEX`, `SITE_ORIGIN` |
+| `src/launchFlags.ts` | the build **and** `check:launch` | `PRELAUNCH_NOINDEX`, `WATERMARKED_DEMO_CLIP`, `HERO_MEDIA_DEFAULT` |
+| `vite.config.ts` | the build | `SITE_ORIGIN`, and what the flags above produce |
 | `public/_headers` | **Cloudflare Pages** | all HTTP headers (primary) |
 | `vercel.json` | Vercel preview only | the same headers, mirrored |
 | `public/404.html` | the host | the real 404 page |
@@ -309,7 +324,11 @@ hand-edit those tags. No trailing slash (`check:launch` enforces this).
 The site is currently **blocked from search engines by three mechanisms**.
 Removing them is **three edits plus a verification**:
 
-1. **`vite.config.ts`** — set `const PRELAUNCH_NOINDEX = false;`
+0. **First: is the hero clip still the watermarked demo?** If
+   `WATERMARKED_DEMO_CLIP` in `src/launchFlags.ts` is `true`, stop —
+   `check:launch` will fail at step 4 and it is right to. Replace the clip
+   first ([docs/HERO_MEDIA.md](docs/HERO_MEDIA.md)).
+1. **`src/launchFlags.ts`** — set `export const PRELAUNCH_NOINDEX = false;`
    (this alone handles `<meta name="robots">` and `robots.txt`)
 2. **`public/_headers`** — delete the whole block fenced by
    `PRELAUNCH NOINDEX … END PRELAUNCH NOINDEX BLOCK`
@@ -330,7 +349,8 @@ Removing them is **three edits plus a verification**:
 be indexed. `check:launch` deliberately ignores that file.
 
 Also worth doing at launch: add a `sitemap.xml` and a `Sitemap:` line to the
-generated `robots.txt` in `vite.config.ts`. Note that hash routing limits
+generated `robots.txt` in `vite.config.ts` (nothing emits or advertises one
+today — verified on the built output). Note that hash routing limits
 what indexing can achieve at all — crawlers only ever fetch `/`, so the
 individual routes are not separately indexable. Moving to History-API
 routing is the only real fix, and it would require SPA-rewrite rules.

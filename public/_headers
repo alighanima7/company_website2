@@ -15,8 +15,8 @@
 # ╔═════════════════════════════════════════════════════════════════════════╗
 # ║ PRELAUNCH NOINDEX — DELETE THIS WHOLE BLOCK AT LAUNCH                   ║
 # ║ (down to the END marker).  See "Deployment and launch" in README.md.    ║
-# ║ Also: flip PRELAUNCH_NOINDEX in vite.config.ts and delete the matching  ║
-# ║ block in vercel.json, then run `npm run check:launch`.                  ║
+# ║ Also: flip PRELAUNCH_NOINDEX in src/launchFlags.ts, delete the          ║
+# ║ matching block in vercel.json, then run `npm run check:launch`.         ║
 # ╚═════════════════════════════════════════════════════════════════════════╝
 /*
   X-Robots-Tag: noindex, nofollow
@@ -36,6 +36,13 @@
 #   'sha256-N50hu…'    the inline zero-flash theme bootstrap in index.html.
 #                      EDITING THAT SCRIPT CHANGES THIS HASH — check:launch
 #                      recomputes it and fails if they drift.
+#                      It is the hash of the script AS THE HTML PARSER SEES
+#                      IT: every CR folded to LF first.  index.html is
+#                      pinned to LF by .gitattributes so the raw bytes and
+#                      the normalised text agree, but the normalisation is
+#                      what makes the value correct on any checkout.  Never
+#                      hash the file's raw bytes: that is how 41b628f
+#                      shipped a hash no browser would ever ask for.
 #   'wasm-unsafe-eval' meshopt runs WebAssembly.instantiate to decode the
 #                      GLBs (all 7 require EXT_meshopt_compression).
 #   style-src unsafe-inline
@@ -63,7 +70,7 @@
   X-Frame-Options: DENY
   Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()
   Cross-Origin-Opener-Policy: same-origin
-  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'sha256-44TR6tn6I6WicPln/jZLCLgtQ9rnDMZ7RiXhI9z2DSQ=' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'sha256-N50huLSFyDoSNXgAN9eo1/u6rAaZ3bYt0vANTLOA30s=' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 
 
 # ── The app shell: never cache ─────────────────────────────────────────────

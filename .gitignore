@@ -11,12 +11,39 @@ build/
 # public/models/tracker.glb; keep the originals out of the repo history.
 3d_model/
 
-# Local-only build switches (HERO_MEDIA - see vite.config.ts). Never committed:
-# this is one half of what keeps the watermarked hero clip out of production.
+# Company documents and reference material (the profile PDF, source
+# photos, screen recordings). NEVER shipped — nothing in src/ or scripts/
+# references this folder — and not for a PUBLIC repo. The PDF and photos
+# were tracked by the initial commit and have been untracked since
+# (git rm --cached); they remain in HISTORY until purged — the procedure
+# is in docs/INFO_FILES.md.
+info/
+
+# Local AI-agent tooling: skills installed on this machine (.agents/) and
+# their lock file. Developer tooling, not part of the site — never committed.
+.agents/
+skills-lock.json
+
+# Local-only overrides. `.env*.local` only — a plain `.env` is NOT ignored,
+# and none is committed: the build switches live in src/launchFlags.ts
+# instead, so the repo never carries an env file that could later collect
+# secrets. Create `.env.local` yourself if you want a persistent local
+# override; `HERO_MEDIA=0 npm run build` does the same thing for one build.
 .env*.local
 
-# Generated hero media (npm run video). GITIGNORED while the source clip at
-# 3d_model/background.mp4 carries a third-party generator watermark and is
-# therefore NOT for public release - the site auto-deploys from main.
-# DELETE THE "public/media/" LINE BELOW once a clean, licensed clip is in
-# place and `npm run video` has been re-run. Keep .env*.local ignored always.
+# ─────────────────────────────────────────────────────────────────────────
+# public/media/ IS TRACKED, ON PURPOSE.
+#
+# hero-854.mp4 and hero-poster.webp are a WATERMARKED DEMO CLIP: the source
+# export carries a third-party generator's watermark in the bottom-right
+# corner. They are committed so the site can be shown to the company from a
+# normal deploy, and the site is held behind a search block for exactly as
+# long as that is true — `WATERMARKED_DEMO_CLIP` in src/launchFlags.ts makes
+# `npm run check:launch` FAIL if anyone tries to un-block it.
+#
+# There is deliberately no ignore rule here. Adding one back would be inert
+# (git ignores nothing it already tracks) and would only mislead the next
+# reader.
+#
+# To replace them with a clean licensed clip: see docs/HERO_MEDIA.md.
+# ─────────────────────────────────────────────────────────────────────────

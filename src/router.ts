@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-import { isVisibleProductId } from "./content";
+import { resolveProductId } from "./content";
 import type { ProductId } from "./productState";
 
 /**
@@ -13,25 +13,26 @@ import type { ProductId } from "./productState";
  *  · Hash-based (`#/products`) so the SPA deep-links and refreshes work on
  *    any static host with no rewrite rules, and navigation never reloads
  *    the document — theme, locale and the WebGL context all survive.
- *  · Products carries ONE optional sub-segment: `#/products` is the
- *    showroom, `#/products/fmc130` is that product's detail view. Both
- *    report route "products", so the Stage's camera pose, the nav's active
- *    link and App's route effects never see a mode switch — only
- *    ProductsPage reads the segment.
- *  · The showroom's SELECTED product travels as a query inside the hash
- *    (`#/products?p=fmc130`), so it is shareable and survives reloads and
- *    Back from a detail view. Selection changes use history.replaceState —
- *    flipping through six products must not bury the Back button under six
- *    entries — with a manual store commit, because replaceState fires no
- *    hashchange. commit() is the ONE writer both paths share.
+ *  · Products is ONE long scrolling page (Gate 11). The product a visitor
+ *    is looking at travels as a query inside the hash
+ *    (`#/products?p=fmc130`), so a position in the page is shareable and
+ *    survives a reload. Crossing a section rewrites it with
+ *    history.replaceState — scrolling past six products must not bury the
+ *    Back button under six entries — with a manual store commit, because
+ *    replaceState fires no hashchange. commit() is the ONE writer.
+ *  · The old per-product DETAIL routes (`#/products/fmc130`) are gone.
+ *    Their URLs are not: the parser resolves the segment (through the
+ *    retired-id aliases) to the same `?p=` selection and CANONICALISES the
+ *    address bar, so every link ever minted still lands on that product's
+ *    section.
  *  · The hash's QUERY is part of the committed location, so a change that
  *    touches only the query (`?product=a` → `?product=b` on the requests
  *    form) still notifies subscribers. Pages read it through
  *    useHashQuery() instead of snapshotting window.location on mount.
  *  · Unknown or empty hashes resolve to home rather than a 404 view (the
  *    app is a brochure, never a dead end); an unknown PRODUCT segment
- *    resolves to the showroom rather than throwing the visitor out
- *    to home, and an unknown/hidden `?p=` falls back to the lineup's first.
+ *    resolves to the products page's top rather than throwing the visitor
+ *    out to home, and an unknown/hidden `?p=` simply selects nothing.
  */
 
 export type Route = "home" | "products" | "support" | "requests";
@@ -48,9 +49,9 @@ export const ROUTE_PATHS: Record<Route, string> = {
  * the 3D chunk is never fetched for them, and a canvas that is already on
  * screen parks its render loop instead of drawing an empty scene.
  *
- * `products` covers BOTH the showroom and every `#/products/<id>` detail
- * view — they deliberately report the same route, so one entry here keeps
- * the single persistent canvas across all of them. Lives in the router
+ * `products` is one long page whose sections stage models as the visitor
+ * scrolls; the canvas parks between them (RouteScene stages nothing).
+ * Lives in the router
  * (next to ROUTE_PATHS) because both the DOM shell and the canvas need it
  * and this module imports nothing from three.
  */
@@ -58,13 +59,12 @@ export function routeHas3D(route: Route): boolean {
   return route === "home" || route === "products";
 }
 
-/** The parsed hash: a route plus, for products only, an optional detail
- *  product and an optional showroom selection. */
+/** The parsed hash: a route plus, for products only, the selected
+ *  product. */
 interface Location {
   readonly route: Route;
-  readonly product: ProductId | null;
-  /** `?p=` inside the hash — the showroom's selected product. null means
-   *  "no explicit selection" (the showroom shows the lineup's first). */
+  /** `?p=` inside the hash — which product's section the page is on. null
+   *  means "no explicit selection" (the page opens at the top). */
   readonly showroom: ProductId | null;
   /** The hash's RAW query string (no leading "?"), for routes that read
    *  their own parameters — e.g. `?product=` on the requests form. It is
@@ -84,32 +84,31 @@ function parse(hash: string): Location {
   const path = (qIndex === -1 ? raw : raw.slice(0, qIndex)).replace(/\/+$/, "") || "/";
 
   if (path === ROUTE_PATHS.products) {
-    const p = new URLSearchParams(query).get("p");
-    return {
-      route: "products",
-      product: null,
-      showroom: p !== null && isVisibleProductId(p) ? p : null,
-      query,
-    };
+    // resolveProductId applies the retired-id alias map (the old
+    // "fmc920-new" links) before validating against the visible lineup.
+    const p = resolveProductId(new URLSearchParams(query).get("p"));
+    return { route: "products", showroom: p, query };
   }
   if (path.startsWith(`${ROUTE_PATHS.products}/`)) {
+    /* A retired DETAIL url. Resolve the segment the same way (aliases
+       first, then the visible lineup) and return it as the page's `?p=`
+       selection — the page scrolls to that product's section. The address
+       bar is canonicalised below, outside this pure function. */
     const segment = path.slice(ROUTE_PATHS.products.length + 1);
-    // Validated against the VISIBLE lineup: a hidden product's id is not a
-    // route, so it falls back to the showroom like any unknown segment.
+    const p = resolveProductId(segment);
     return {
       route: "products",
-      product: isVisibleProductId(segment) ? segment : null,
-      showroom: null,
-      query,
+      showroom: p,
+      query: p === null ? "" : `p=${p}`,
     };
   }
   if (path === ROUTE_PATHS.support) {
-    return { route: "support", product: null, showroom: null, query };
+    return { route: "support", showroom: null, query };
   }
   if (path === ROUTE_PATHS.requests) {
-    return { route: "requests", product: null, showroom: null, query };
+    return { route: "requests", showroom: null, query };
   }
-  return { route: "home", product: null, showroom: null, query };
+  return { route: "home", showroom: null, query };
 }
 
 const listeners = new Set<() => void>();
@@ -117,14 +116,28 @@ const listeners = new Set<() => void>();
 let location: Location =
   typeof window !== "undefined"
     ? parse(window.location.hash)
-    : { route: "home", product: null, showroom: null, query: "" };
+    : { route: "home", showroom: null, query: "" };
+
+/** Rewrite a retired detail URL to its canonical form, in place. Called
+ *  for the first hash and on every hashchange, so an old link that is
+ *  followed mid-session is tidied too. replaceState leaves no history
+ *  entry, so Back still goes where the visitor expects. */
+function canonicalise(): void {
+  if (typeof window === "undefined") return;
+  const raw = window.location.hash.replace(/^#/, "");
+  const path = (raw.split("?")[0] ?? "").replace(/\/+$/, "");
+  if (!path.startsWith(`${ROUTE_PATHS.products}/`)) return;
+  const resolved = resolveProductId(path.slice(ROUTE_PATHS.products.length + 1));
+  const next =
+    resolved === null ? `#${ROUTE_PATHS.products}` : `#${ROUTE_PATHS.products}?p=${resolved}`;
+  window.history.replaceState(null, "", next);
+}
 
 /** The single store writer — hashchange and setShowroomProduct both land
  *  here, so the two can never disagree about what the URL means. */
 function commit(next: Location): void {
   if (
     next.route === location.route &&
-    next.product === location.product &&
     next.showroom === location.showroom &&
     next.query === location.query
   ) {
@@ -137,8 +150,11 @@ function commit(next: Location): void {
 }
 
 if (typeof window !== "undefined") {
+  canonicalise();
   window.addEventListener("hashchange", () => {
-    commit(parse(window.location.hash));
+    const next = parse(window.location.hash);
+    canonicalise();
+    commit(next);
   });
 }
 
@@ -146,12 +162,7 @@ export function getRoute(): Route {
   return location.route;
 }
 
-/** The product sub-segment: null means the showroom. */
-export function getProductParam(): ProductId | null {
-  return location.product;
-}
-
-/** The showroom's `?p=` selection: null means no explicit selection. */
+/** The page's `?p=` selection: null means no explicit selection. */
 export function getShowroomProduct(): ProductId | null {
   return location.showroom;
 }
@@ -201,7 +212,10 @@ export function hrefFor(routeName: Route): string {
 /** href for one product's detail view. Real links mean the browser's Back
  *  button, middle-click and "copy link address" all work with no JS. */
 export function hrefForProduct(id: ProductId): string {
-  return `#${ROUTE_PATHS.products}/${id}`;
+  // Gate 11: every "go to this product" link is a SECTION link on the one
+  // long page. Repointed rather than deleted so every existing caller
+  // (cards, V3 pills, sibling links) keeps working untouched.
+  return showroomHref(id);
 }
 
 /** href for the showroom parked on one product — the detail pages' way
@@ -219,10 +233,6 @@ export function subscribeRoute(listener: () => void): () => void {
 
 export function useRoute(): Route {
   return useSyncExternalStore(subscribeRoute, getRoute);
-}
-
-export function useProductParam(): ProductId | null {
-  return useSyncExternalStore(subscribeRoute, getProductParam);
 }
 
 export function useShowroomProduct(): ProductId | null {

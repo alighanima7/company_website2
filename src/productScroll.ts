@@ -1,37 +1,84 @@
-import { clamp01, dampK, motionState } from "./motion";
-import { FLAGS, timedCall } from "./perf/probe";
+import { dampK, motionState } from "./motion";
+import { PERF } from "./perf/probe";
 import { viewport } from "./responsive";
 
 /**
- * Products DETAIL-route scroll progress — the exploded-view's one input.
+ * The products page's scrub — the one input every staged scene reads.
  *
- * Same route-scoped contract as homeScroll (deliberately NOT a global
- * scroll system): ProductDetail attaches the listener only while an FMC
- * product's detail view is open and detaches on switch/unmount, and the
- * only consumer (FmcDevice) is mounted for exactly those products — every
- * other page stays a plain document with zero scroll coupling. The
- * showroom (`#/products`) does not scroll at all and never attaches this.
+ * Since Gate 11 it is fed by the section engine (src/productSections.ts):
+ * `#/products` is ONE long page, and the ACTIVE SLICE's local 0→1 progress
+ * lands in `target`. The scenes are unchanged by that and know nothing
+ * about sections:
  *
- *  · `target` is the raw progress (0..1) across the explode track (the
- *    page top → the moment the runway's bottom reaches the viewport
- *    bottom). 0 = assembled, 1 = fully exploded.
- *  · `current` is the frame-damped copy the 3D side reads; FmcDevice
- *    damps it once per frame with the shared dt-normalized convergence
- *    law, so scrolling back re-assembles along the exact same curve.
- *  · Reduced motion never reaches here — the page renders no runway and
- *    attaches no listener; the scene pins itself to the assembled pose.
- *  · `driven` — whether the detail scroll driver is attached. FmcDevice
- *    uses it to damp its idle float while the teardown is scrubbed.
+ *  · `target` — raw progress across the active slice. 0 = assembled /
+ *    un-turned, 1 = fully exploded / fully turned.
+ *  · `current` — the frame-damped copy the 3D side reads; the scene (or
+ *    PairStage's coordinator, for two synced mounts) damps it once per
+ *    frame with the shared dt-normalized law, so scrolling back retraces
+ *    the exact same curve.
+ *  · `driven` — whether a slice is staging anything right now. Scenes use
+ *    it to damp their idle motion while the scroll is the deliberate one;
+ *    reduced motion never drives it (the page renders no runways).
  */
 
-/** Explode-track travel: the runway section's height in svh (the sticky
- *  stage adds one more viewport on top). More svh = a slower, more
- *  cinematic scrub per scroll tick; less = snappier. Tune it here —
- *  ProductsPage sizes the runway from this single constant. */
-export const RUNWAY_SVH = 300;
+/**
+ * THE PRODUCTS PAGE'S LENGTHS — the one tuning block (Gate 11).
+ *
+ * All in **lvh**, never svh/vh: the LARGE viewport is constant for the
+ * page's life, so an iOS toolbar sliding cannot change a section's travel
+ * mid-scroll (the Gate 9 lesson — and the page px-SNAPS these at measure
+ * time, because fractional lvh once put a threshold half a pixel out of
+ * reach).
+ *
+ * Each pinned section = `pin` (the sticky band, one viewport) + one
+ * runway slice per staged product/band. Shipped first pass ≈ 10.5
+ * viewports on desktop, ≈ 9.7 on a phone; raise or lower any number here
+ * and nothing else needs to change.
+ */
+export const PRODUCTS_SHOW = {
+  /** The sticky stage band every 3D section pins. */
+  pin: 100,
+  /** §1 intro and §5 CTA — plain sheets, no pinning. */
+  intro: 55,
+  cta: 50,
+  /** §2 process: scroll per V1 stop (×4 stops). */
+  processStop: 52,
+  /** §3 devices: scroll per device turn (×2 devices). */
+  deviceTurn: 78,
+  /** §4 inside: scroll per narration band (×7 desktop: intro + 3 + 3). */
+  insideBand: 40,
+  /** Phones take the same shape, shorter — a thumb flick covers more of
+   *  the page, and a long pinned run reads as a stall on a small screen. */
+  phone: {
+    processStop: 42,
+    deviceTurn: 62,
+    /** ×8 on phones: the pair splits into two sub-stages (one live device
+     *  each, sibling as its poster), so intro+3 twice. */
+    insideBand: 34,
+  },
+} as const;
 
 /** The scrub the mounted FMC showcase reads. */
 export const productScroll = { target: 0, current: 0, driven: false };
+
+/** The V2 paired-teardown's step state — the one bridge between the step
+ *  card (DOM, writes on band crossings only) and the canvas (PairStage /
+ *  FmcDevice read it per frame).
+ *
+ *  · `focus` — the narrated part's sanitized node key (null = nothing
+ *    ghosted);
+ *  · `owner` — WHICH device that key belongs to, because the long page's
+ *    §4 narrates both in one section (fmc920's three layers, then
+ *    galileosky10's); a mount ghosts only when it is the owner;
+ *  · `step` — the card's band index, published so the harness can assert
+ *    the DOM and the canvas agree.
+ *
+ *  Reset by the section engine's detach, like the scrub itself. */
+export const pairShow: { focus: string | null; owner: string | null; step: number } = {
+  focus: null,
+  owner: null,
+  step: 0,
+};
 
 const DAMP_BASE_POINTER = 0.0001; // remaining fraction after exactly 1s
 const DAMP_BASE_TOUCH = 0.000001;
@@ -49,44 +96,16 @@ export function dampProductScroll(dt: number): number {
   return productScroll.current;
 }
 
-/**
- * Start tracking: progress runs 0→1 from the document top to the moment
- * `trackEl`'s bottom edge reaches the viewport bottom (the products page
- * root, whose runway section sizes the travel). Returns the detach
- * function; detaching also resets the state so no explode value leaks
- * into other products or a later visit.
- */
-export function attachProductScroll(
-  trackEl: HTMLElement,
-  onUpdate?: (t: number) => void,
-): () => void {
-  const onScroll = timedCall("scroll:detail", (): void => {
-    const end = Math.max(1, trackEl.offsetTop + trackEl.offsetHeight - window.innerHeight);
-    productScroll.target = clamp01(window.scrollY / end);
-    onUpdate?.(productScroll.target);
-  });
-  onScroll();
-  // A restored scroll position (reload mid-track) starts the teardown ON
-  // its beat instead of flying there from zero.
-  productScroll.current = productScroll.target;
-  productScroll.driven = true;
-  // ?noscroll=1 - bind no listener, but leave `driven` set, so the scene
-  // stays on exactly the branch it normally takes and only the per-event
-  // handler cost disappears.
-  if (FLAGS.noscroll) {
-    return () => {
-      productScroll.target = 0;
-      productScroll.current = 0;
-      productScroll.driven = false;
-    };
-  }
-  window.addEventListener("scroll", onScroll, { passive: true });
-  window.addEventListener("resize", onScroll);
-  return () => {
-    window.removeEventListener("scroll", onScroll);
-    window.removeEventListener("resize", onScroll);
-    productScroll.target = 0;
-    productScroll.current = 0;
-    productScroll.driven = false;
-  };
+/* `attachProductScroll` lived here until Gate 11. The products page is now
+   ONE long page whose sections each own a slice of the scrub, so the
+   listener moved to src/productSections.ts — one listener for the page,
+   measuring nothing per event. The store below is unchanged: the scenes
+   still read `current` and know nothing about sections. */
+
+/* ── Audit hooks (?perf=1 only) ────────────────────────────────────────────
+   Read-only state for the Gate 10 harness: the scrub and the pair's step
+   narration. No mutators — a test must not move what it measures. */
+if (PERF && typeof window !== "undefined") {
+  (window as unknown as { __productScroll?: unknown }).__productScroll = productScroll;
+  (window as unknown as { __pairShow?: unknown }).__pairShow = pairShow;
 }

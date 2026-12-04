@@ -50,10 +50,10 @@ const MODELS = [
     input: "3d_model/FMC130/base_basic_pbr.glb",
     output: "public/models/fmc130.glb",
   },
-  {
-    input: "3d_model/FMC920/base_basic_pbr.glb",
-    output: "public/models/fmc920.glb",
-  },
+  // (The ORIGINAL FMC920 export used to bake here. Gate 10 deleted that
+  // product: the redesigned dual-state asset below IS the FMC920 now, and
+  // it owns the fmc920.glb output path. The source folder 3d_model/FMC920/
+  // stays on disk untouched — originals are never deleted.)
   // Galileosky: six real mesh nodes (one housing, four end fittings, one
   // front connector) — the default recipe preserves the split the exploded
   // view needs and still lands near 1 MB, so no -lite variant is needed.
@@ -61,14 +61,38 @@ const MODELS = [
     input: "3d_model/galileosky/base_basic_pbr.glb",
     output: "public/models/galileosky.glb",
   },
-  // Galileosky 10: a single merged mesh (no part split — presented static
-  // with a gentle turn, never exploded). Its generator left the emissive
-  // map loose like the logo's, so it gets wired here for the dark theme's
-  // bloom to pick up.
+  // Galileosky 10 (Gate 10: the NEW export) — the second DUAL-STATE asset.
+  // The source pair mirrors FMC920_new's shape exactly:
+  //   base_high_pbr-59a7fbec  ASSEMBLED — one `model` mesh (525k verts,
+  //                           1.89 × 1.28 × 0.52 source units);
+  //   base_high_pbr-596ebff7  EXPLODED — four real part nodes authored as
+  //                           an opened vertical stack (root.0 base 0–0.41,
+  //                           root.1 mid 0.78–1.10, root.2/root.3 top
+  //                           1.40–1.90), one shared texture set.
+  // Collapse offsets park each part's bbox center inside the assembled
+  // extent (derived from the bounds registration, then render-verified —
+  // the runtime's explode vectors in FmcDevice CONFIGS are their exact
+  // negations, so full explode reproduces the authored stack). The old
+  // single-mesh galileosky10 export is superseded; its source folder stays.
   {
-    input: "3d_model/galileosky10/base_basic_pbr.glb",
+    merge: {
+      exploded: "3d_model/galileosky10_new/base_high_pbr-596ebff7.glb",
+      assembled: "3d_model/galileosky10_new/base_high_pbr-59a7fbec.glb",
+      assembledNodeName: "model",
+      collapse: {
+        "root.0": [0, 0, 0], // base — already home
+        "root.1": [0, -0.3, 0], // mid deck → onto the base
+        "root.2": [0, -0.8, 0], // top layer A → into the unit
+        "root.3": [0, -0.78, 0], // top layer B → into the unit
+      },
+    },
     output: "public/models/galileosky10.glb",
-    emissive: "3d_model/galileosky10/texture_emissive.png",
+    // The loose texture_emissive-dddd9419.png is NOT wired: the folder
+    // carries TWO independent UV layouts (assembled vs exploded) and one
+    // emissive map can only match one of them — wiring it to all materials
+    // the way the old single-mesh export did would mis-map the other
+    // state. The FMC920_new recipe ships no emissive either; revisit only
+    // if the dark theme needs the status LEDs to glow.
   },
   // Aggressive FMC130 variant: the label shell's dense relief holds ~286k
   // verts under the default 0.1% error cap (→3MB file) — a 1% cap plus
@@ -85,7 +109,9 @@ const MODELS = [
     simplifyError: 0.01,
     textureSize: 512,
   },
-  // FMC920 (redesigned): the source ships TWO states as SEPARATE meshes —
+  // FMC920 — THE FMC920 since Gate 10 (the redesigned dual-state asset;
+  // the original single-state product is deleted and this bake owns the
+  // fmc920.glb path): the source ships TWO states as SEPARATE meshes —
   // an assembled unit and a three-part teardown (lid / board / tray) whose
   // translated parts measurably do NOT rebuild the closed shell (voxel
   // registration: 38% coverage — different geometry generations). So this
@@ -108,7 +134,7 @@ const MODELS = [
         "root.2": [0.013, -0.02, -0.03], // back tray → already in place
       },
     },
-    output: "public/models/fmc920-new.glb",
+    output: "public/models/fmc920.glb",
   },
   // NNS 3D brand mark (the Home hero's emblem). The source ships TWO files
   // whose GEOMETRY IS IDENTICAL — same 4 meshes, same vertex/index counts,
@@ -143,7 +169,7 @@ const io = new NodeIO()
   .registerExtensions(ALL_EXTENSIONS)
   .registerDependencies({ "meshopt.encoder": MeshoptEncoder });
 
-/** Dual-state merge (see the fmc920-new entry): read the exploded document,
+/** Dual-state merge (see the fmc920 entry): read the exploded document,
  *  copy the assembled one into it under a node named `assembled`, fold the
  *  copied scene into the main scene, park the parts at their collapsed
  *  homes, and consolidate the two buffers (a GLB allows only one). */
@@ -173,7 +199,7 @@ async function readMerged({ exploded, assembled, assembledNodeName, collapse }) 
   return document;
 }
 
-/** Optional filter: `npm run models -- fmc920-new` bakes only the outputs
+/** Optional filter: `npm run models -- fmc920` bakes only the outputs
  *  whose path contains an argument. With no argument every model bakes,
  *  exactly as before. The filter exists so adding ONE model never rewrites
  *  the others' files — their byte-identity should not have to depend on

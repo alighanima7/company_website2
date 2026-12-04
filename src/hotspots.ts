@@ -41,34 +41,9 @@ export interface Hotspot {
 
 /** Per-product hotspot sets. All text is [TODO] until real copy lands —
  *  never invent specs or claims. Anchors are placeholders to be tuned
- *  against renders in Phase B. */
-export const HOTSPOTS: Partial<Record<ProductId, readonly Hotspot[]>> = {
-  fmc130: [
-    {
-      id: "f130-hs-front",
-      anchor: [0, 0.2, 0.5],
-      normal: [0, 0, 1],
-      partKey: "root1",
-      show: "always",
-      text: { ar: "[TODO] نص نقطة الواجهة", en: "[TODO] Front label point" },
-    },
-    {
-      id: "f130-hs-port",
-      anchor: [-0.9, -0.1, 0.1],
-      normal: [-1, 0, 0],
-      partKey: "root2",
-      show: "exploded",
-      text: { ar: "[TODO] نص منفذ التوصيل", en: "[TODO] Connector point" },
-    },
-  ],
-  fmc920: [
-    {
-      id: "f920-hs-unit",
-      anchor: [0, 0.25, 0.4],
-      normal: [0, 0, 1],
-      partKey: "root0",
-      show: "always",
-      text: { ar: "[TODO] نص الوحدة", en: "[TODO] Unit point" },
-    },
-  ],
-};
+ *  against renders in Phase B.
+ *
+ *  Emptied in Gate 10: the placeholder entries belonged to the deleted
+ *  original FMC920 and to FMC130's retired exploded view. When Phase B
+ *  lands, author fresh sets against the CURRENT models. */
+export const HOTSPOTS: Partial<Record<ProductId, readonly Hotspot[]>> = {};

@@ -1,13 +1,14 @@
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import type { JSX, ReactNode } from "react";
 import * as THREE from "three";
 
 import { dampK, motionState } from "../motion";
-import { timedFrame } from "../perf/probe";
+import { PERF, timedFrame } from "../perf/probe";
 import { sectionShow } from "../productSections";
 import { viewport } from "../responsive";
 import {
+  getModelReady,
   IDLE_RETURN_AFTER_S,
   PITCH_MAX,
   PITCH_MIN,
@@ -57,6 +58,12 @@ const FPS_TRIP_MS = 22; // sustained mean above this (~<45fps) trips the gate
 const frameTimes: number[] = [];
 let frameSum = 0;
 
+/** The floor ring's resting opacity per theme. */
+const RING_OPACITY = { dark: 0.22, light: 0.3 } as const;
+
+/** The ring's mesh — read by the ?perf=1 audit hook in ShowroomRig. */
+const ringMesh: { current: THREE.Mesh | null } = { current: null };
+
 function FloorRing(): JSX.Element {
   const mode = useTheme();
   const P = SCENE[mode];
@@ -65,7 +72,8 @@ function FloorRing(): JSX.Element {
       new THREE.MeshBasicMaterial({
         color: P.edge,
         transparent: true,
-        opacity: mode === "dark" ? 0.22 : 0.3,
+        // Born at its current target, so a theme switch never re-fades it.
+        opacity: getModelReady() ? RING_OPACITY[mode] : 0,
         depthWrite: false,
       }),
     [P.edge, mode],
@@ -78,14 +86,22 @@ function FloorRing(): JSX.Element {
   /* §4 on desktop is a CENTERED composition (card in the middle, one
      device either side): a single ring at the origin would sit alone
      under the card, so it hides there. Visibility only — no new object,
-     no new program; phones (one centered device) keep it. */
-  const ring = useRef<THREE.Mesh | null>(null);
-  useFrame(() => {
-    const m = ring.current;
-    if (m !== null) m.visible = !(sectionShow.mode === "pair" && !viewport.isMobile);
+     no new program; phones (one centered device) keep it.
+
+     The ring also belongs to its DEVICE (Gate 13): it damps to 0 whenever
+     the staged model is not on screen — loading, suspended, a failed GLB
+     — instead of floating alone on an empty stage. Opacity only: the mesh
+     keeps drawing (at 0), so its program links exactly when it always
+     did. */
+  useFrame((_, dt) => {
+    const m = ringMesh.current;
+    if (m === null) return;
+    m.visible = !(sectionShow.mode === "pair" && !viewport.isMobile);
+    const target = getModelReady() ? RING_OPACITY[mode] : 0;
+    material.opacity += (target - material.opacity) * dampK(0.001, dt);
   });
   return (
-    <mesh ref={ring} rotation={[-Math.PI / 2, 0, 0]} position={[0, -1.45, 0]} material={material}>
+    <mesh ref={ringMesh} rotation={[-Math.PI / 2, 0, 0]} position={[0, -1.45, 0]} material={material}>
       <ringGeometry args={[1.56, 1.6, 72]} />
     </mesh>
   );
@@ -191,6 +207,73 @@ export function ShowroomRig({ children }: { children: ReactNode }): JSX.Element 
       else s.zoom += (s.zoomTarget - s.zoom) * dampK(0.002, dt);
     }),
   );
+
+  /* Audit hook (?perf=1 only, Gate 13): the staged model's projected box,
+     the floor ring's, and the ring's live state — what check-products-page
+     holds the stage veil and the ring to. Read-only. Like the pair's hook,
+     the model box counts lit meshes only and is vertex-precise (an
+     audit-only cost). Boxes are viewport px. */
+  const getThree = useThree((st) => st.get);
+  useEffect(() => {
+    if (!PERF || typeof window === "undefined") return undefined;
+    const box = new THREE.Box3();
+    const v = new THREE.Vector3();
+    const project = (): { t: number; b: number; l: number; r: number } | null => {
+      if (box.isEmpty()) return null;
+      const { camera, size } = getThree();
+      let l = Infinity;
+      let r = -Infinity;
+      let t = Infinity;
+      let b = -Infinity;
+      for (let i = 0; i < 8; i += 1) {
+        v.set(
+          i & 1 ? box.max.x : box.min.x,
+          i & 2 ? box.max.y : box.min.y,
+          i & 4 ? box.max.z : box.min.z,
+        ).project(camera);
+        const x = (v.x * 0.5 + 0.5) * size.width;
+        const y = (-v.y * 0.5 + 0.5) * size.height;
+        l = Math.min(l, x);
+        r = Math.max(r, x);
+        t = Math.min(t, y);
+        b = Math.max(b, y);
+      }
+      return { t, b, l, r };
+    };
+    const api = {
+      deviceBox: () => {
+        box.makeEmpty();
+        const g = rigGroup.current;
+        if (g !== null) {
+          g.updateWorldMatrix(true, true);
+          g.traverseVisible((o) => {
+            const mesh = o as THREE.Mesh;
+            if (mesh.isMesh === true && !(mesh.material instanceof THREE.MeshBasicMaterial)) {
+              box.expandByObject(mesh, true);
+            }
+          });
+        }
+        const device = project();
+        box.makeEmpty();
+        const ring = ringMesh.current;
+        if (ring !== null && ring.visible) {
+          ring.updateWorldMatrix(true, false);
+          box.expandByObject(ring, true);
+        }
+        return { device, ring: project() };
+      },
+      ring: () => {
+        const m = ringMesh.current;
+        if (m === null) return null;
+        const mat = m.material as THREE.MeshBasicMaterial;
+        return { visible: m.visible, opacity: mat.opacity, ready: getModelReady() };
+      },
+    };
+    (window as unknown as { __pp?: unknown }).__pp = api;
+    return () => {
+      delete (window as unknown as { __pp?: unknown }).__pp;
+    };
+  }, [getThree]);
 
   return (
     <>

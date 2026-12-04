@@ -2,9 +2,10 @@ import { useSyncExternalStore } from "react";
 
 import { clamp01 } from "./motion";
 import { PERF } from "./perf/probe";
-import { productScroll } from "./productScroll";
+import { PRODUCTS_SHOW, productScroll } from "./productScroll";
 import { getProduct, setProduct } from "./productState";
 import type { ProductId } from "./productState";
+import { MOBILE_MAX_PX } from "./responsive";
 
 /**
  * The products page's scroll engine (Gate 11).
@@ -25,7 +26,9 @@ import type { ProductId } from "./productState";
  *  · It writes no DOM transform. The only per-event writes are two plain
  *    numbers (`productScroll.target`, `sectionShow.progress`); everything
  *    visual follows from the canvas reading those in `useFrame`, or from a
- *    class toggled on a CROSSING (never per event).
+ *    class toggled on a CROSSING (never per event). The one exception is
+ *    the stage veil's OPACITY (Gate 13), written only inside the two
+ *    sheet-edge windows and only when it moves (see below).
  *  · A crossing — the active slice changing — is the only moment anything
  *    coarse happens: the scene swaps, the warm policy runs, the URL's `?p=`
  *    is rewritten. At most a handful per full-page scroll.
@@ -40,17 +43,34 @@ export interface Slice {
   readonly mode: SliceMode;
   /** For `pair`: the narration band index within this slice's section. */
   readonly bands?: number;
+  /** A WARM-UP slice stages its product behind an opaque sheet only so its
+   *  programs link while nothing moves (§1 pre-staging §2's tracker). It
+   *  is never a destination: deep links and jumps skip it (Gate 13 —
+   *  landing on it put the sheet's edge straight through the device). */
+  readonly warmup?: boolean;
 }
 
 export interface SectionSpec {
   readonly id: string;
   /** Slices in scroll order. Empty = a text-only section (canvas parks). */
   readonly slices: readonly Slice[];
+  /** An OPAQUE text sheet (§1 intro, §5 CTA) that scrolls over the pinned
+   *  stage. While its edge is near the staged device the engine veils the
+   *  live canvas, so a device is never seen cut by it (Gate 13). */
+  readonly sheet?: boolean;
+}
+
+/** Where the staged device, its floor ring and its callouts sit, as
+ *  fractions of the stage height (`PRODUCTS_SHOW.veil`). */
+interface VeilZone {
+  readonly top: number;
+  readonly bottom: number;
 }
 
 interface Measured {
   readonly id: string;
   readonly slices: readonly Slice[];
+  readonly sheet: boolean;
   /** Document-space top of the section's TRACK. */
   top: number;
   /** The track's full height. */
@@ -84,6 +104,9 @@ export const sectionShow: {
   /** How many slices the active section has, and which one is live. */
   slice: number;
   slices: number;
+  /** The stage veil (Gate 13): 1 = live canvas fully shown, 0 = fully
+   *  veiled because an opaque sheet's edge is at the staged device. */
+  veil: number;
 } = {
   index: -1,
   id: "",
@@ -93,6 +116,7 @@ export const sectionShow: {
   sectionProgress: 0,
   slice: 0,
   slices: 0,
+  veil: 1,
 };
 
 /* ── The React-visible slice ──────────────────────────────────────────────
@@ -130,7 +154,42 @@ export function useSectionStage(): SliceMode | null {
   return useSyncExternalStore(subscribeMode, getSectionStage, () => null);
 }
 
+/* ── The stage veil (Gate 13) ─────────────────────────────────────────────
+   The canvas is fixed and the sheets scroll, so an opaque sheet's edge
+   used to slice straight through the staged device (§1 over the warm-up
+   tracker, §5 over the §4 pair). While a sheet edge is near the device
+   the live stage fades out instead. OPACITY ONLY, on the stage's own
+   container: `.stage-flat` underneath already paints the identical empty
+   stage, the canvas keeps rendering (so the warm-up still links its
+   programs early), and the drei callouts portalled into the container go
+   with it. The value is a pure function of scrollY from cached geometry,
+   so it is exact at any scroll speed; the DOM is written only when it
+   moves by ≥1/64 or lands on an end, i.e. only inside the two windows. */
+
+let veilEl: HTMLElement | null = null;
+/** The opacity last written to `veilEl` (1 = no inline style). */
+let veilWritten = 1;
+
+function writeVeil(op: number): void {
+  sectionShow.veil = op;
+  if (veilEl === null || op === veilWritten) return;
+  if (op !== 0 && op !== 1 && Math.abs(op - veilWritten) < 1 / 64) return;
+  veilWritten = op;
+  veilEl.style.opacity = op === 1 ? "" : op.toFixed(3);
+}
+
+/** The live stage's container registers itself here (Stage.tsx ref) and
+ *  takes the current veil at once — on a cold visit the three chunk
+ *  mounts AFTER the page, with no scroll event to catch it up. */
+export function bindStageVeil(el: HTMLElement | null): void {
+  veilEl = el;
+  if (el === null) return;
+  veilWritten = -1;
+  writeVeil(sectionShow.veil);
+}
+
 export function resetSections(): void {
+  writeVeil(1);
   notifyMode(null);
   sectionShow.index = -1;
   sectionShow.id = "";
@@ -168,6 +227,12 @@ export function attachSections(
   onCross: (product: ProductId | null, sectionId: string) => void,
 ): SectionsHandle {
   const measured: Measured[] = [];
+  /** Each opaque sheet's document edges, and the device zone of the 3D
+   *  section on either side of it in the current composition. */
+  const sheets: { top: number; bottom: number; prev: VeilZone | null; next: VeilZone | null }[] = [];
+  /** The zones are fractions of the CANVAS, which is 100lvh tall — not
+   *  innerHeight while an iOS toolbar is showing. */
+  let stageH = window.innerHeight;
   let lastKey = "";
 
   const remeasure = (): void => {
@@ -181,6 +246,7 @@ export function attachSections(
       measured.push({
         id: spec.id,
         slices: spec.slices,
+        sheet: spec.sheet === true,
         top,
         height,
         // A pinned section's progress must complete while its band is
@@ -190,10 +256,57 @@ export function attachSections(
         travel: Math.max(1, height - (spec.slices.length > 0 ? vh : 0)),
       });
     }
+
+    // The veil's inputs. `.stage-flat` is the first `.stage` and has the
+    // canvas's exact box. Phones (≤767 px, the camera's stacked
+    // composition) frame the device differently from tablet/desktop; the
+    // width is read here rather than from the media-query snapshot, which
+    // updates only after the resize event this runs from.
+    const box = document.querySelector<HTMLElement>(".stage")?.offsetHeight ?? 0;
+    stageH = box > 0 ? box : vh;
+    const Z = window.innerWidth <= MOBILE_MAX_PX ? PRODUCTS_SHOW.veil.phone : PRODUCTS_SHOW.veil.desktop;
+    // §3's V3 turn shares the scene zone (no sheet borders §3 today).
+    const zoneOf = (s: Slice | undefined): VeilZone | null =>
+      s === undefined ? null : s.mode === "pair" ? Z.pair : Z.scene;
+    sheets.length = 0;
+    measured.forEach((m, i) => {
+      if (!m.sheet) return;
+      const before = measured[i - 1]?.slices;
+      sheets.push({
+        top: m.top,
+        bottom: m.top + m.height,
+        prev: zoneOf(before?.[before.length - 1]),
+        next: zoneOf(measured[i + 1]?.slices.find((s) => s.warmup !== true)),
+      });
+    });
+  };
+
+  /* 1 while every sheet is at least margin + ramp clear of the zone it
+     borders; 0 from `margin` away onward (and while a sheet covers the
+     zone); linear between. A sheet above the viewport's middle borders
+     the section after it (its BOTTOM edge is the one moving over the
+     device), a sheet below it the section before it (its TOP edge). */
+  const veilFor = (y: number): number => {
+    const { margin, ramp } = PRODUCTS_SHOW.veil;
+    let op = 1;
+    for (const s of sheets) {
+      const top = (s.top - y) / stageH;
+      const bottom = (s.bottom - y) / stageH;
+      const upper = s.prev === null || (s.next !== null && top + bottom < 1);
+      const gap =
+        upper && s.next !== null
+          ? s.next.top - bottom
+          : s.prev !== null
+            ? top - s.prev.bottom
+            : Infinity;
+      op = Math.min(op, clamp01((gap - margin) / ramp));
+    }
+    return op;
   };
 
   const apply = (): void => {
     const y = window.scrollY;
+    writeVeil(veilFor(y));
     // The viewport's MIDDLE decides which section owns the stage: a
     // pinned band fills the screen, so the middle is unambiguous where
     // the top edge would flicker between neighbours at a boundary.
@@ -287,7 +400,8 @@ export function attachSections(
     remeasure: onResize,
     scrollTargetFor: (product) => {
       for (const m of measured) {
-        const i = m.slices.findIndex((s) => s.product === product);
+        // Warm-up slices are skipped: the first REAL slice is the target.
+        const i = m.slices.findIndex((s) => s.product === product && s.warmup !== true);
         if (i === -1) continue;
         // Land a little INTO the slice so the section is unambiguously
         // active and its scene is staged on arrival.

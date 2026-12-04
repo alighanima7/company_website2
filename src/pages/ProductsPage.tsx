@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { JSX, PointerEvent as ReactPointerEvent } from "react";
 
 import {
@@ -62,10 +70,38 @@ function posterFor(id: ProductId, mode: "light" | "dark"): string {
 
 const SECTION_IDS: readonly string[] = PAGE_SECTIONS.map((s) => s.id);
 
+/* The rail at 1024–1200 px (Gate 13): even the short labels would be cut
+   there, so it runs its §4 compact mode — dots, label as a pill on
+   hover/focus. Below 1024 the CSS already shows dots only. */
+const railCompactQuery =
+  typeof window === "undefined"
+    ? null
+    : window.matchMedia("(min-width: 1024px) and (max-width: 1200px)");
+
+function useRailCompactWidth(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      railCompactQuery?.addEventListener("change", onChange);
+      return () => {
+        railCompactQuery?.removeEventListener("change", onChange);
+      };
+    },
+    () => railCompactQuery?.matches ?? false,
+    () => false,
+  );
+}
+
+/** A rail label is its heading's FIRST CLAUSE, split at the Arabic or the
+ *  Latin comma; the full heading stays the link's accessible name. */
+function firstClause(text: string): string {
+  return text.split(/[،,]/)[0]?.trim() ?? text;
+}
+
 export function ProductsPage(): JSX.Element {
   const l = useLocale();
   const mode = useTheme();
   const phone = usePhoneLayout();
+  const railCompactWidth = useRailCompactWidth();
   const glFailed = useSceneFailed();
   const root = useRef<HTMLDivElement | null>(null);
   const tracks = useRef(new Map<string, HTMLElement | null>());
@@ -154,7 +190,11 @@ export function ProductsPage(): JSX.Element {
          into §2 (measured: 540ms of getProgramParameter inside that
          fling, 67 dropped frames). §2's entry then swaps nothing at all,
          because the product is already staged. Only §5 parks. */
-      { id: "intro", slices: [{ product: "tracker" as ProductId, mode: "scene" as const }] },
+      {
+        id: "intro",
+        sheet: true,
+        slices: [{ product: "tracker" as ProductId, mode: "scene" as const, warmup: true }],
+      },
       {
         id: "process",
         slices: (["tracker", "tracker", "city", "city"] as ProductId[]).map((product) => ({
@@ -170,7 +210,7 @@ export function ProductsPage(): JSX.Element {
         })),
       },
       { id: "inside", slices: insideSlices },
-      { id: "cta", slices: [] },
+      { id: "cta", sheet: true, slices: [] },
     ];
   }, [phone, insideBandCount, bands]);
 
@@ -455,9 +495,12 @@ export function ProductsPage(): JSX.Element {
           phones (it would sit over the stage and the tab bar). */}
       {/* In §4 on desktop the rail collapses to its dots (labels on
           hover/focus): the centered card leaves each device one column,
-          and the rail's labels would eat a third of the inline-end one. */}
+          and the rail's labels would eat a third of the inline-end one.
+          At 1024–1200 px it stays collapsed throughout (Gate 13). */}
       <nav
-        className={`pp-rail${!phone && activeSection === "inside" ? " is-compact" : ""}`}
+        className={`pp-rail${
+          !phone && (railCompactWidth || activeSection === "inside") ? " is-compact" : ""
+        }`}
         aria-label={PRODUCTS_PAGE.h2[l]}
         ref={railRef}
       >
@@ -467,26 +510,33 @@ export function ProductsPage(): JSX.Element {
           { id: "devices", label: PRODUCTS_PAGE.switchLabel[l] },
           { id: "inside", label: PRODUCTS_PAGE.pair.heading[l] },
           { id: "cta", label: COPY.showroom.quoteCta[l] },
-        ].map((s) => (
-          <a
-            key={s.id}
-            className={`pp-rail-item${activeSection === s.id ? " is-active" : ""}`}
-            href={`#${s.id}`}
-            aria-current={activeSection === s.id ? "true" : undefined}
-            onClick={(e) => {
-              e.preventDefault();
-              tracks.current.get(s.id)?.scrollIntoView({
-                behavior: motionState.reduced ? "auto" : "smooth",
-                block: "start",
-              });
-            }}
-          >
-            <span className="pp-rail-dot" aria-hidden="true" />
-            {/* Compact rail: CSS lifts this label out of the flow and shows
-                it as a pill on hover/focus only — still the link's text. */}
-            <span className="pp-rail-label">{s.label}</span>
-          </a>
-        ))}
+        ].map((s) => {
+          /* Gate 13: the full headings were cut at 2–3 of 5 entries. The
+             visible label is the first clause; the full heading is the
+             accessible name, so the name still contains the label. */
+          const short = firstClause(s.label);
+          return (
+            <a
+              key={s.id}
+              className={`pp-rail-item${activeSection === s.id ? " is-active" : ""}`}
+              href={`#${s.id}`}
+              aria-label={short === s.label ? undefined : s.label}
+              aria-current={activeSection === s.id ? "true" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                tracks.current.get(s.id)?.scrollIntoView({
+                  behavior: motionState.reduced ? "auto" : "smooth",
+                  block: "start",
+                });
+              }}
+            >
+              <span className="pp-rail-dot" aria-hidden="true" />
+              {/* Compact rail: CSS lifts this label out of the flow and
+                  shows it as a pill on hover/focus only. */}
+              <span className="pp-rail-label">{short}</span>
+            </a>
+          );
+        })}
       </nav>
 
       {/* ── 1 · intro ─────────────────────────────────────────────── */}
@@ -747,7 +797,8 @@ function jumpToProduct(
   specs: readonly SectionSpec[],
 ): void {
   for (const spec of specs) {
-    const i = spec.slices.findIndex((s) => s.product === id);
+    // Same rule as the deep link: a warm-up slice is never a destination.
+    const i = spec.slices.findIndex((s) => s.product === id && s.warmup !== true);
     if (i === -1) continue;
     const el = tracks.get(spec.id);
     if (el == null) return;

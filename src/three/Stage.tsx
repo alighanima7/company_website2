@@ -15,7 +15,7 @@ import { heroBand } from "../heroAnchor";
 import { logEvent, wrapRendererCalls } from "../perf/timeline";
 import { POSTER } from "../poster/flag";
 import { useProduct } from "../productState";
-import { sectionShow, useSectionStage } from "../productSections";
+import { bindStageVeil, sectionShow, useSectionStage } from "../productSections";
 import {
   useIsCoarse,
   useIsMobile,
@@ -613,7 +613,9 @@ export function Stage(): JSX.Element {
 
   return (
     <>
-      <div className="stage" aria-hidden="true">
+      {/* bindStageVeil: the products page's sheet-edge veil (opacity
+          only) writes to this container — see productSections.ts. */}
+      <div className="stage" aria-hidden="true" ref={bindStageVeil}>
         <Canvas
           dpr={dpr}
           shadows={!FLAGS.noshadows}

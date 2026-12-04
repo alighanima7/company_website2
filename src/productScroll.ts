@@ -56,6 +56,35 @@ export const PRODUCTS_SHOW = {
      *  each, sibling as its poster), so intro+3 twice. */
     insideBand: 34,
   },
+  /** Gate 13 — the stage veil (src/productSections.ts). While an opaque
+   *  sheet's edge (§1's bottom, §5's top) is near the staged device, the
+   *  live canvas fades out, so nothing on the stage is ever seen sliced.
+   *  A zone is where the device, its floor ring AND its callout chips sit,
+   *  as fractions of the stage height, per camera composition (phones
+   *  ≤767 px stack centered; tablet/desktop zone the model beside the
+   *  copy) and per treatment. Measured with the canvas edge mask plus the
+   *  chips' boxes (Gate 13 probe):
+   *   · desktop 1366–1920: tracker 0.385–0.574, ring to 0.786, chips from
+   *     0.135 · §4's pair ≤0.62 at the section's end (≤0.67 across bands)
+   *   · tablets 1024x768, 820x1180, 768x1024 sit inside the desktop zones
+   *   · phones 360–430: chips from 0.094, ring to 0.445, pair 0.149–0.445 */
+  veil: {
+    /** Clearance kept between a sheet edge and the zone before fading. */
+    margin: 0.02,
+    /** The stretch of scroll (stage fraction) the fade runs over. */
+    ramp: 0.05,
+    desktop: {
+      scene: { top: 0.12, bottom: 0.8 },
+      pair: { top: 0.32, bottom: 0.69 },
+    },
+    phone: {
+      scene: { top: 0.08, bottom: 0.46 },
+      /* bottom ≥ 0.48: the fade must END before the viewport's middle
+         reaches the CTA, where the canvas parks — with the ring's 0.445
+         alone it ended at 0.48 and the park popped at ~40% opacity. */
+      pair: { top: 0.13, bottom: 0.49 },
+    },
+  },
 } as const;
 
 /** The scrub the mounted FMC showcase reads. */

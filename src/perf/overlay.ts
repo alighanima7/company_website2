@@ -613,8 +613,14 @@ function sampleDom(): void {
     const cs = getComputedStyle(canvas);
     const ss = getComputedStyle(stage);
     const opacity = Number(cs.opacity) * Number(ss.opacity);
+    /* The products page's stage VEIL (Gate 13) fades the stage on purpose
+       while a sheet edge is at the device; stage opacity it explains is not
+       a dropout. The engine writes in ≥1/64 steps, hence the tolerance. */
+    const veil = (window as unknown as { __sections?: { veil?: number } }).__sections?.veil ?? 1;
+    const veiled = veil < 1 && Math.abs(Number(ss.opacity) - veil) <= 1 / 64 + 0.001;
     const signature =
-      `canvasOpacity=${opacity.toFixed(2)} visibility=${cs.visibility}/${ss.visibility} ` +
+      `canvasOpacity=${opacity.toFixed(2)}${veiled ? ` veil=${veil.toFixed(2)}` : ""} ` +
+      `visibility=${cs.visibility}/${ss.visibility} ` +
       `buffer=${String(canvas.width)}x${String(canvas.height)} ` +
       `css=${String(canvas.clientWidth)}x${String(canvas.clientHeight)} dpr=${String(window.devicePixelRatio)}`;
     if (signature !== domSignature) {
@@ -646,7 +652,8 @@ function sampleDom(): void {
     }
     // The second dropout definition, checked here because this is where the
     // computed value is already in hand.
-    if (opacity < 1 || cs.visibility !== "visible" || ss.visibility !== "visible") {
+    const unexplained = veiled ? Number(cs.opacity) : opacity;
+    if (unexplained < 1 || cs.visibility !== "visible" || ss.visibility !== "visible") {
       emitDropout("not-opaque", signature);
     } else if (dropoutOpen && lastRenderFrame >= 0) {
       dropoutOpen = false;

@@ -22,11 +22,29 @@
  *                viewport at every band and at the peak of the explode, and
  *                FMC920 sits on the reading-start side; phones unchanged.
  *
+ * Gate 13 (the sheet edges):
+ *  9. DEEPLINK — `?p=tracker` lands on §2's first slice with the band
+ *                pinned and the whole tracker in view, unveiled (it used to
+ *                resolve to §1's warm-up slice: y = 0, sheet edge through
+ *                the device).
+ * 10. VEIL     — sweeping the §1→§2 and §4→§5 edges in 8px steps, the live
+ *                stage is either veiled (opacity < 0.02) or the sheet edge
+ *                crosses no model, ring or callout box; canvas-only
+ *                edge-mask spot checks agree; the middle of the page never
+ *                writes the stage's style.
+ * 11. RING     — with the tracker GLB held back, the floor ring stays at 0
+ *                until the model is ready, then shows; veiled, it is
+ *                invisible with its stage.
+ * 12. RAIL     — no label is cut at 1201/1366/1536/1920 (AR + EN), every
+ *                entry's accessible name contains its visible label, and
+ *                1024–1200 runs the compact rail.
+ *
  * Usage: node scripts/check-products-page.mjs
  */
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import puppeteer from "puppeteer-core";
+import sharp from "sharp";
 
 const CWD = process.cwd();
 const PORT = 4677;
@@ -89,6 +107,31 @@ async function open(w, h, hash = "#/products", { reduced = false, locale = "ar" 
    returned a STRING and every .map() blew up. */
 const SECTIONS = `[...document.querySelectorAll('[data-section]')].map((el) => ({
   id: el.getAttribute('data-section'), top: el.offsetTop, height: el.offsetHeight }))`;
+
+/* Gate 13 helpers. CANVAS_ONLY leaves the live canvas over the flat
+   backdrop (DOM, chips, grain and the perf UI hidden). `detailRows` counts
+   the rows in [y0, y1] carrying high-frequency detail (|pixel - blur| > 12
+   on ≥4 pixels): a model or ring edge, never the smooth vignette or halo. */
+const CANVAS_ONLY = `#root > :not(.stage), #root > :not(.stage) *, body > :not(#root),
+  body > :not(#root) *, .stage :not(canvas):not(:has(canvas)) { visibility: hidden !important; }
+  .hud::after { display: none !important; }`;
+async function detailRows(png, y0, y1) {
+  const A = await sharp(png).removeAlpha().greyscale().raw().toBuffer({ resolveWithObject: true });
+  const B = await sharp(png).removeAlpha().greyscale().blur(2.5).raw().toBuffer();
+  const { width: W, height: H } = A.info;
+  let rows = 0;
+  for (let y = Math.max(0, Math.floor(y0)); y <= Math.min(H - 1, Math.ceil(y1)); y += 1) {
+    let n = 0;
+    for (let x = 0; x < W; x += 1) {
+      const i = y * W + x;
+      if (Math.abs(A.data[i] - B[i]) > 12) n += 1;
+    }
+    if (n >= 4) rows += 1;
+  }
+  return rows;
+}
+const frames2 = (page) =>
+  page.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
 
 try {
   /* ── 1. SHAPE ──────────────────────────────────────────────────────── */
@@ -431,6 +474,296 @@ try {
     );
     await phone.close();
   }
+
+  /* ── 9. DEEP LINK to the tracker (Gate 13) ─────────────────────────── */
+  console.log("\n9 — ?p=tracker lands on §2, pinned, with the device whole");
+  for (const [w, h] of [
+    [1366, 768],
+    [1920, 1080],
+    [390, 844],
+  ]) {
+    const page = await open(w, h, "#/products?p=tracker");
+    const s = await read(
+      page,
+      `(() => {
+        const t = (id) => document.querySelector('[data-section="' + id + '"]');
+        const proc = t('process');
+        const intro = t('intro');
+        return {
+          y: window.scrollY,
+          section: window.__sections.id,
+          product: window.__sections.product,
+          slice: window.__sections.slice,
+          veil: window.__sections.veil,
+          pinStart: proc.offsetTop,
+          pinEnd: proc.offsetTop + proc.offsetHeight - window.innerHeight,
+          introEdge: intro.offsetTop + intro.offsetHeight - window.scrollY,
+          box: window.__pp ? window.__pp.deviceBox().device : null,
+        };
+      })()`,
+    );
+    const tag = `${String(w)}x${String(h)}`;
+    verdict(
+      s.section === "process" &&
+        s.product === "tracker" &&
+        s.slice === 0 &&
+        s.y >= s.pinStart &&
+        s.y <= s.pinEnd,
+      `${tag}: lands on §2 slice 0 with the band pinned (y=${String(Math.round(s.y))}, pinned ` +
+        `${String(s.pinStart)}–${String(s.pinEnd)}, ${s.section}:${String(s.product)}#${String(s.slice)})`,
+    );
+    const d = s.box;
+    verdict(
+      d !== null && d.t >= 0 && d.b <= h && d.l >= 0 && d.r <= w && s.introEdge <= d.t && s.veil === 1,
+      `${tag}: the tracker is whole, in view and unveiled (box ` +
+        `${d === null ? "none" : [d.l, d.t, d.r, d.b].map(Math.round).join(",")}, intro edge ` +
+        `${String(Math.round(s.introEdge))}, veil ${String(s.veil)})`,
+    );
+    await page.close();
+  }
+
+  /* ── 10. THE STAGE VEIL (Gate 13) ──────────────────────────────────────
+     Both sheet edges, in 8px steps: the live stage is veiled (< 0.02), or
+     the edge crosses no box on it — the model, the ring while it shows,
+     every visible callout chip. Then canvas-only edge-mask spot checks at
+     the fully shown steps NEAREST the device. */
+  console.log("\n10 — the stage veil: a sheet edge never crosses anything visible on the stage");
+  {
+    const STEP = `(() => {
+      const stage = document.querySelector('.stage:not(.stage-flat)');
+      const op = stage === null ? 1 : Number(getComputedStyle(stage).opacity);
+      const pp = window.__pp ? window.__pp.deviceBox() : { device: null, ring: null };
+      const ring = window.__pp ? window.__pp.ring() : null;
+      const boxes = [];
+      if (pp.device) boxes.push(['model', pp.device]);
+      if (pp.ring && ring && ring.opacity > 0.01) boxes.push(['ring', pp.ring]);
+      if (stage) {
+        for (const el of stage.querySelectorAll('.callout')) {
+          let o = 1;
+          for (let e = el; e && e !== stage; e = e.parentElement) o *= Number(getComputedStyle(e).opacity);
+          const r = el.getBoundingClientRect();
+          if (o > 0.05 && getComputedStyle(el).visibility === 'visible' && r.height > 0) {
+            boxes.push(['chip', { t: r.top, b: r.bottom, l: r.left, r: r.right }]);
+          }
+        }
+      }
+      return { y: window.scrollY, op, boxes, staged: window.__sections.product };
+    })()`;
+    for (const [w, h] of [
+      [1366, 768],
+      [1536, 864],
+      [1920, 1080],
+      [1024, 768],
+      [390, 844],
+    ]) {
+      const page = await open(w, h);
+      const g = await read(
+        page,
+        `(() => {
+          const t = (id) => document.querySelector('[data-section="' + id + '"]');
+          return { introBottom: t('intro').offsetTop + t('intro').offsetHeight, ctaTop: t('cta').offsetTop,
+                   max: document.documentElement.scrollHeight - window.innerHeight };
+        })()`,
+      );
+      const bad = [];
+      const spots = [];
+      const tally = [];
+      for (const kind of ["intro", "cta"]) {
+        const ys = [];
+        if (kind === "intro") for (let y = 0; y <= g.introBottom; y += 8) ys.push(y);
+        else for (let y = Math.max(0, g.ctaTop - h); y < g.max + 8; y += 8) ys.push(Math.min(y, g.max));
+        let veiled = 0;
+        let shown = 0;
+        const clear = [];
+        for (const y of ys) {
+          await page.evaluate(`window.scrollTo(0, ${String(y)})`);
+          await frames2(page);
+          const s = await read(page, STEP);
+          const edge = kind === "intro" ? g.introBottom - s.y : g.ctaTop - s.y;
+          if (s.op < 0.02) {
+            veiled += 1;
+            continue;
+          }
+          // The park (nothing staged) must happen under a finished veil,
+          // or the devices vanish in one frame while the stage still shows.
+          if (s.staged === null) {
+            bad.push(`${kind} y=${String(s.y)}: the canvas parked at stage opacity ${s.op.toFixed(2)}`);
+          }
+          if (s.op >= 0.999) shown += 1;
+          for (const [name, b] of s.boxes) {
+            if (b.t < edge - 0.5 && edge + 0.5 < b.b) {
+              bad.push(
+                `${kind} y=${String(s.y)}: edge ${String(Math.round(edge))} cuts the ${name} ` +
+                  `[${String(Math.round(b.t))},${String(Math.round(b.b))}] at opacity ${s.op.toFixed(2)}`,
+              );
+            }
+          }
+          if (s.op >= 0.999 && edge > 12 && edge < h - 12) clear.push({ kind, y: s.y, edge });
+        }
+        tally.push(`${kind} ${String(veiled)} veiled/${String(shown)} shown of ${String(ys.length)}`);
+        if (veiled === 0) bad.push(`${kind}: the veil never engaged`);
+        if (shown === 0) bad.push(`${kind}: the stage never came back`);
+        spots.push(...(kind === "intro" ? clear.slice(0, 2) : clear.slice(-2)));
+      }
+      for (const sp of spots) {
+        await page.evaluate(`window.scrollTo(0, ${String(sp.y)})`);
+        await wait(400);
+        await page.evaluate((css) => {
+          const el = document.createElement("style");
+          el.id = "__canvasOnly";
+          el.textContent = css;
+          document.head.appendChild(el);
+        }, CANVAS_ONLY);
+        await wait(250);
+        const png = await page.screenshot({ type: "png" });
+        await page.evaluate("document.getElementById('__canvasOnly')?.remove()");
+        const [y0, y1] = sp.kind === "intro" ? [sp.edge - 12, sp.edge] : [sp.edge, sp.edge + 12];
+        const rows = await detailRows(png, y0, y1);
+        if (rows > 0) {
+          bad.push(`${sp.kind} y=${String(sp.y)}: ${String(rows)} rows of model/ring detail at the sheet edge`);
+        }
+      }
+      verdict(
+        bad.length === 0,
+        `${String(w)}x${String(h)}: ${tally.join(", ")}; nothing visible crossed by a sheet edge; ` +
+          `${String(spots.length)} edge-mask spot checks clean${bad.length ? ` — ${bad.slice(0, 3).join("; ")}` : ""}`,
+      );
+
+      /* The writes stay inside the two windows: a walk through §2–§4 (both
+         sheets out of reach) never touches the live stage's style. */
+      if (w === 1366) {
+        await page.evaluate(`(() => {
+          window.__veilWrites = 0;
+          const st = document.querySelector('.stage:not(.stage-flat)');
+          new MutationObserver((m) => { window.__veilWrites += m.length; })
+            .observe(st, { attributes: true, attributeFilter: ['style'] });
+        })()`);
+        for (let y = g.introBottom + 8; y <= g.ctaTop - h; y += 120) {
+          await page.evaluate(`window.scrollTo(0, ${String(y)})`);
+          await frames2(page);
+        }
+        const writes = await read(page, "window.__veilWrites");
+        verdict(writes === 0, `1366x768: a walk through §2–§4 never writes the stage's style (${String(writes)})`);
+      }
+      await page.close();
+    }
+  }
+
+  /* ── 11. THE RING FOLLOWS ITS DEVICE (Gate 13) ─────────────────────────
+     Boot on a route without 3D, hold the tracker GLB back, then enter
+     through the deep link (unveiled): the ring must stay at 0 while the
+     model cannot show, come up once it does, and vanish with the veil. */
+  console.log("\n11 — the floor ring follows its device");
+  {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1366, height: 768, deviceScaleFactor: 1 });
+    await page.goto(`http://localhost:${String(PORT)}/?perf=1#/support`, { waitUntil: "domcontentloaded" });
+    await page.evaluate(`localStorage.setItem('nns.locale.v2','ar');localStorage.setItem('nns.theme.v2','dark');`);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await wait(2500);
+    const held = [];
+    await page.setRequestInterception(true);
+    page.on("request", (req) => {
+      if (req.url().includes("/models/tracker.glb")) held.push(req);
+      else req.continue().catch(() => undefined);
+    });
+    await page.evaluate("location.hash = '#/products?p=tracker'");
+    await wait(5000);
+    const RING = `(() => { const r = window.__pp ? window.__pp.ring() : null; return r && { ...r, y: window.scrollY }; })()`;
+    const whileHeld = [];
+    for (let i = 0; i < 10; i += 1) {
+      whileHeld.push(await read(page, RING));
+      await wait(250);
+    }
+    const heldMax = Math.max(...whileHeld.map((r) => (r === null ? 0 : r.opacity)));
+    verdict(
+      held.length > 0 && whileHeld.every((r) => r !== null && !r.ready) && heldMax < 0.01,
+      `GLB held (${String(held.length)} request): the ring stays at 0 while its model cannot show ` +
+        `(max ${heldMax.toFixed(3)}, y=${String(whileHeld[0]?.y)})`,
+    );
+    for (const req of held) req.continue().catch(() => undefined);
+    let after = null;
+    for (let i = 0; i < 40; i += 1) {
+      await wait(250);
+      after = await read(page, RING);
+      if (after !== null && after.ready && after.opacity > 0.15) break;
+    }
+    verdict(
+      after !== null && after.ready && after.opacity > 0.15,
+      `released: the model shows and the ring comes up with it (${after === null ? "no ring" : after.opacity.toFixed(3)})`,
+    );
+    await page.evaluate("window.scrollTo(0, 0)");
+    await frames2(page);
+    const veiled = await read(
+      page,
+      `(() => { const st = document.querySelector('.stage:not(.stage-flat)'); const r = window.__pp.ring();
+        return { stage: Number(getComputedStyle(st).opacity), ring: r.opacity }; })()`,
+    );
+    verdict(
+      veiled.stage < 0.02 && veiled.stage * veiled.ring < 0.01,
+      `veiled at the top: the ring is invisible with its stage (stage ${veiled.stage.toFixed(3)} × ring ${veiled.ring.toFixed(3)})`,
+    );
+    await page.close();
+  }
+
+  /* ── 12. RAIL LABELS (Gate 13) ─────────────────────────────────────── */
+  console.log("\n12 — rail labels: whole, named, compact at 1024–1200");
+  {
+    const RAIL = `(() => [...document.querySelectorAll('.pp-rail-item')].map((a) => {
+      const label = a.querySelector('.pp-rail-label');
+      return { text: label.textContent, sw: label.scrollWidth, cw: label.clientWidth };
+    }))()`;
+    for (const [w, h] of [
+      [1201, 900],
+      [1366, 768],
+      [1536, 864],
+      [1920, 1080],
+    ]) {
+      for (const locale of ["ar", "en"]) {
+        const page = await open(w, h, "#/products", { locale });
+        const items = await read(page, RAIL);
+        const compact = await read(page, "document.querySelector('.pp-rail')?.classList.contains('is-compact') ?? null");
+        // The accessible name as the browser computes it, not as we hope.
+        const names = [];
+        for (const a of await page.$$(".pp-rail-item")) {
+          const ax = await page.accessibility.snapshot({ root: a, interestingOnly: false });
+          names.push(ax?.name ?? "");
+        }
+        const cut = items.filter((it) => it.sw > it.cw);
+        const unnamed = items.filter((it, i) => !(names[i] ?? "").includes(it.text));
+        verdict(
+          items.length === 5 && cut.length === 0 && compact === false,
+          `${String(w)}x${String(h)} ${locale}: five labels, none cut, full rail ` +
+            `(${items.map((it) => `${it.text} ${String(it.sw)}/${String(it.cw)}`).join(" · ")})`,
+        );
+        verdict(
+          unnamed.length === 0,
+          `${String(w)}x${String(h)} ${locale}: every accessible name contains its label` +
+            `${unnamed.length ? ` — ${unnamed.map((u) => u.text).join(", ")}` : ""}`,
+        );
+        await page.close();
+      }
+    }
+    for (const [w, h] of [
+      [1024, 768],
+      [1200, 800],
+    ]) {
+      const page = await open(w, h);
+      const r = await read(
+        page,
+        `(() => { const rail = document.querySelector('.pp-rail');
+          const l = rail === null ? null : rail.querySelector('.pp-rail-label');
+          return { compact: rail === null ? null : rail.classList.contains('is-compact'),
+                   position: l === null ? null : getComputedStyle(l).position,
+                   opacity: l === null ? null : getComputedStyle(l).opacity }; })()`,
+      );
+      verdict(
+        r.compact === true && r.position === "absolute" && r.opacity === "0",
+        `${String(w)}x${String(h)}: the rail runs compact — dots, labels as hover/focus pills (${JSON.stringify(r)})`,
+      );
+      await page.close();
+    }
+  }
 } finally {
   await browser.close();
   srv.kill();
@@ -438,7 +771,7 @@ try {
 
 console.log(
   problems.length === 0
-    ? "\nPASS — Gate 11 products-page acceptance"
+    ? "\nPASS — products-page acceptance (Gate 11 + Gate 13 sheet edges)"
     : `\nFAIL — ${String(problems.length)} problem(s):\n  - ${problems.join("\n  - ")}`,
 );
 process.exit(problems.length === 0 ? 0 : 1);

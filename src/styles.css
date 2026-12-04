@@ -1628,6 +1628,18 @@ h2 {
 .pp-cta {
   gap: 16px;
 }
+/* Gate 13: a soft edge where each sheet meets the stage — 48px of fade
+   inside its own padding (min 60px): the intro's bottom, the CTA's top.
+   The sheet then reads soft against the vignette and the halo instead of
+   as a hard line. Static: the mask scrolls with the sheet. */
+.pp-intro {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+}
+.pp-cta {
+  -webkit-mask-image: linear-gradient(to top, #000 calc(100% - 48px), transparent);
+  mask-image: linear-gradient(to top, #000 calc(100% - 48px), transparent);
+}
 
 /* ── §2's vertical process stops (V1) ──────────────────────────────────
    The rail is vertical here — the reference's horizontal line turned on
@@ -1938,16 +1950,14 @@ a.v3-tab:focus-visible {
   background: var(--signal);
   border-color: var(--signal);
 }
+/* Gate 13: a label is its heading's first clause (≤132px measured, AR and
+   EN), so 19ch (~137px at 12px) holds every one whole above 1200px. At
+   1024–1200px the rail runs its compact mode instead (ProductsPage). */
 .pp-rail-label {
-  max-width: 15ch;
+  max-width: 19ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-@media (max-width: 1200px) {
-  .pp-rail-label {
-    max-width: 9ch;
-  }
 }
 @media (max-width: 1023px) {
   /* Dots only — the labels would crowd the panel. */

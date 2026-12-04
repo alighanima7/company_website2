@@ -15,7 +15,7 @@ import { heroBand } from "../heroAnchor";
 import { logEvent, wrapRendererCalls } from "../perf/timeline";
 import { POSTER } from "../poster/flag";
 import { useProduct } from "../productState";
-import { useSectionStage } from "../productSections";
+import { sectionShow, useSectionStage } from "../productSections";
 import {
   useIsCoarse,
   useIsMobile,
@@ -86,6 +86,13 @@ const POSES: Record<Route, StagePose> = {
   requests: { pos: [0, 1.7, 10.5], look: [0, 0.4, 0], side: 0 },
 };
 
+/** §4 of the products page on desktop (the teardown pair): the step card
+ *  is a CENTERED column with one device either side, so the lens is
+ *  centered too — x = 0, same height and the same distance to the target
+ *  as the products pose (8.89), and no zoning truck. PairStage fits the
+ *  devices into the free columns through this camera. */
+const PAIR_POSE = { pos: [0, 1.15, 8.85], look: [0, 0.25, 0] } as const;
+
 /** Horizontal NDC where a side-zoned route's model anchor must project:
  *  72% of the viewport from the copy column's start edge. */
 const MODEL_NDC = 0.44;
@@ -151,6 +158,13 @@ function CameraRig(): null {
     const parked = !routeHas3D(route);
     TPOS.set(pose.pos[0], pose.pos[1], pose.pos[2]);
     TLOOK.set(pose.look[0], pose.look[1], pose.look[2]);
+    // Products §4 on desktop/tablet: the centered pair composition. Phones
+    // (sideX 0) keep the products pose — one device, unchanged.
+    const pairCentered = route === "products" && sectionShow.mode === "pair" && fit.sideX > 0;
+    if (pairCentered) {
+      TPOS.set(PAIR_POSE.pos[0], PAIR_POSE.pos[1], PAIR_POSE.pos[2]);
+      TLOOK.set(PAIR_POSE.look[0], PAIR_POSE.look[1], PAIR_POSE.look[2]);
+    }
 
     // Home depth film: damp the route-scoped scroll ONCE per frame here
     // (the scenes read the damped value after us — frame callbacks run in
@@ -190,7 +204,7 @@ function CameraRig(): null {
     // Strict-zoning truck: slide camera AND target laterally so the
     // route's model anchor projects at exactly MODEL_NDC — exact for
     // every dolly and aspect by construction.
-    const side = pose.side * fit.sideX;
+    const side = pairCentered ? 0 : pose.side * fit.sideX;
     if (side > 0) {
       const aspect = size.width / Math.max(1, size.height);
       const tanH = Math.tan((fit.fov * Math.PI) / 360) * aspect;

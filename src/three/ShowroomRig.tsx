@@ -5,6 +5,8 @@ import * as THREE from "three";
 
 import { dampK, motionState } from "../motion";
 import { timedFrame } from "../perf/probe";
+import { sectionShow } from "../productSections";
+import { viewport } from "../responsive";
 import {
   IDLE_RETURN_AFTER_S,
   PITCH_MAX,
@@ -73,8 +75,17 @@ function FloorRing(): JSX.Element {
       material.dispose();
     };
   }, [material]);
+  /* §4 on desktop is a CENTERED composition (card in the middle, one
+     device either side): a single ring at the origin would sit alone
+     under the card, so it hides there. Visibility only — no new object,
+     no new program; phones (one centered device) keep it. */
+  const ring = useRef<THREE.Mesh | null>(null);
+  useFrame(() => {
+    const m = ring.current;
+    if (m !== null) m.visible = !(sectionShow.mode === "pair" && !viewport.isMobile);
+  });
   return (
-    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -1.45, 0]} material={material}>
+    <mesh ref={ring} rotation={[-Math.PI / 2, 0, 0]} position={[0, -1.45, 0]} material={material}>
       <ringGeometry args={[1.56, 1.6, 72]} />
     </mesh>
   );

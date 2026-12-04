@@ -80,6 +80,24 @@ export const pairShow: { focus: string | null; owner: string | null; step: numbe
   step: 0,
 };
 
+/** §4's desktop composition — the free columns either side of the centered
+ *  step card, in viewport px. Written by ProductsPage on mount, resize,
+ *  fonts-ready and the rail's own resize (a ResizeObserver — never from
+ *  scroll); read per frame by PairStage, which fits one device into each
+ *  column. Only horizontal edges are kept: the card is vertically centered
+ *  in a sticky band, so its left/right are scroll-invariant.
+ *
+ *  `ready` false = not measured yet (PairStage then assumes a 440px card
+ *  and no rail, which is close to the real layout at every desktop size). */
+export const pairLayout = {
+  ready: false,
+  cardL: 0,
+  cardR: 0,
+  /** The rail's box; railR <= railL means "no rail". */
+  railL: 0,
+  railR: 0,
+};
+
 const DAMP_BASE_POINTER = 0.0001; // remaining fraction after exactly 1s
 const DAMP_BASE_TOUCH = 0.000001;
 
@@ -108,4 +126,5 @@ export function dampProductScroll(dt: number): number {
 if (PERF && typeof window !== "undefined") {
   (window as unknown as { __productScroll?: unknown }).__productScroll = productScroll;
   (window as unknown as { __pairShow?: unknown }).__pairShow = pairShow;
+  (window as unknown as { __pairLayout?: unknown }).__pairLayout = pairLayout;
 }

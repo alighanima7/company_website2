@@ -1777,6 +1777,103 @@ a.v3-tab:focus-visible {
   background: var(--signal);
 }
 
+/* ── §4 on desktop: ONE centered card between the two devices ─────────
+   The panel stays the sticky full-height band; only its column moves to
+   the middle. PairStage measures this card's edges and fits one device
+   into each free column, so this width IS the composition's budget. */
+.pp-panel.pp-panel-center {
+  justify-items: stretch;
+  width: min(30vw, 400px);
+  margin-inline: auto;
+}
+.pair-card {
+  gap: 12px;
+  padding: 22px 24px;
+}
+.pair-card .pair-step {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+  gap: 8px;
+  min-height: 0;
+}
+.pair-card .pair-progress {
+  margin: 2px 0 4px;
+}
+.pair-step-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--dim);
+}
+.pair-card-product {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.pair-card-product .kicker {
+  margin: 0;
+}
+.pair-card-name {
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--heading);
+}
+
+/* Quiet placeholders (owner decision): a [TODO] stays VISIBLE, as a small
+   dashed-outline badge with the text after it faint and smaller — the
+   SAMPLE DATA badge's language, so a demo audience reads it as "to be
+   filled", not as a broken page. */
+.todo-badge {
+  display: inline-block;
+  margin-inline-end: 6px;
+  padding: 0 6px;
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 1.6;
+  letter-spacing: 0.12em;
+  vertical-align: 0.12em;
+  color: var(--faint);
+}
+.todo-text {
+  font-size: 0.85em;
+  font-weight: 400;
+  color: var(--faint);
+}
+
+/* The rail in §4 (desktop): dots only, each label lifted out of the flow
+   and shown as a pill toward the page on hover/focus. Hit areas stay
+   44px; the rail's box narrows, and PairStage re-fits to it. */
+.pp-rail.is-compact .pp-rail-item {
+  position: relative;
+  grid-template-columns: auto;
+  justify-items: center;
+}
+.pp-rail.is-compact .pp-rail-label {
+  position: absolute;
+  inset-inline-end: calc(100% + 4px);
+  top: 50%;
+  translate: 0 -50%;
+  max-width: none;
+  padding: 4px 10px;
+  border: 1px solid var(--glass-edge);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--ink);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+.pp-rail.is-compact .pp-rail-item:hover .pp-rail-label,
+.pp-rail.is-compact .pp-rail-item:focus-visible .pp-rail-label {
+  opacity: 1;
+}
+
 /* ── The section rail ──────────────────────────────────────────────────
    Fixed at the START edge (so it mirrors with the locale), vertically
    centred, 44px hit areas, active state from an IntersectionObserver —

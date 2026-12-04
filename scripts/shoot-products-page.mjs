@@ -2,6 +2,8 @@
  * Gate 11 — frames of the long products page.
  *
  *   node scripts/shoot-products-page.mjs [quick] → build/products-gate11/
+ *   node scripts/shoot-products-page.mjs pair    → §4 grid only (pair-*.png):
+ *     1366/1536/1920 × AR/EN × light/dark × 7 points, plus two phone cells
  *
  * Walks the page by SECTION (reading the engine's own geometry), capturing
  * each section at three points of its travel.
@@ -96,8 +98,54 @@ async function cell(w, h, locale, theme, { reduced = false } = {}) {
   await page.close();
 }
 
+/* `pair` mode — §4 only, the centered-card composition. Seven points:
+   the intro (both assembled), FMC920's narration (assembled / mid-explode
+   / its last step) and Galileosky 10's (first step / mid / the final peak
+   of the explode). The explode is one scrub across the section, so each
+   device's "peak" is the end of its own narration and the section end. */
+const PAIR_POINTS = [
+  ["intro", 0.03],
+  ["fmc-assembled", 0.17],
+  ["fmc-mid", 0.36],
+  ["fmc-peak", 0.56],
+  ["g10-start", 0.62],
+  ["g10-mid", 0.8],
+  ["g10-peak", 0.995],
+];
+async function pairCell(w, h, locale, theme) {
+  const page = await browser.newPage();
+  await page.setViewport({ width: w, height: h, deviceScaleFactor: 1 });
+  await page.goto(`http://localhost:${String(PORT)}/#/products`, { waitUntil: "domcontentloaded" });
+  await page.evaluate(
+    `localStorage.setItem('nns.locale.v2','${locale}');localStorage.setItem('nns.theme.v2','${theme}');`,
+  );
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await wait(7000);
+  const s = JSON.parse(await page.evaluate(GEOM)).find((x) => x.id === "inside");
+  const travel = Math.max(1, s.height - h);
+  for (const [name, f] of w < 768 ? PAIR_POINTS.filter((_, i) => i % 2 === 1) : PAIR_POINTS) {
+    await page.evaluate(`window.scrollTo(0, ${String(Math.round(s.top + travel * f))})`);
+    await wait(2600);
+    await page.screenshot({ path: `${OUT}/pair-${String(w)}x${String(h)}-${locale}-${theme}-${name}.png` });
+  }
+  await page.close();
+}
+
 try {
-  if (process.argv.includes("probe")) {
+  if (process.argv.includes("pair")) {
+    for (const [w, h] of [
+      [1366, 768],
+      [1536, 864],
+      [1920, 1080],
+    ]) {
+      for (const locale of ["ar", "en"]) {
+        for (const theme of ["light", "dark"]) await pairCell(w, h, locale, theme);
+      }
+    }
+    // Phones: the unchanged one-device stage, for the regression look.
+    await pairCell(390, 844, "ar", "dark");
+    await pairCell(390, 844, "en", "light");
+  } else if (process.argv.includes("probe")) {
     await cell(390, 844, "ar", "dark");
     await cell(1440, 900, "ar", "dark", { reduced: true });
   } else if (QUICK) {

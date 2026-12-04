@@ -88,6 +88,43 @@ async function open(w, h, locale) {
 
 const read = (page, expr) => page.evaluate(`JSON.stringify(${expr})`).then(JSON.parse);
 
+/** window.scrollY once a key-driven scroll has SETTLED: it must have left
+ *  `from` and then held still for ~300 ms AND at least 10 rendered frames
+ *  (cap 3 s). End/Home start a smooth scroll whose length grows with the
+ *  page, so a fixed wait read it mid-flight (y=4590 of 10953 at 900 ms).
+ *  Stillness is counted in-page on requestAnimationFrame because frames can
+ *  stall: measured, Home reached y=560 in 133 ms, then NO frame for 402 ms
+ *  as the hero came back into view (scrollY frozen at its last committed
+ *  value), then y=0 — a wall-clock-only test took that freeze for "settled"
+ *  (y=86). This only decides WHEN to read; the assertions are unchanged. A
+ *  key that never moves the page returns its unmoved y at the cap, so that
+ *  still fails. */
+const settledScrollY = (page, from) =>
+  page.evaluate(
+    (fromY) =>
+      new Promise((resolve) => {
+        const t0 = performance.now();
+        let last = window.scrollY;
+        let since = t0;
+        let frames = 0;
+        const tick = () => {
+          const t = performance.now();
+          const y = window.scrollY;
+          if (y !== last) {
+            last = y;
+            since = t;
+            frames = 0;
+          } else {
+            frames += 1;
+          }
+          if (t - t0 > 3000 || (last !== fromY && t - since >= 300 && frames >= 10)) resolve(last);
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+    from,
+  );
+
 const SAMPLE = `(() => {
   const pl = document.querySelector('.hero-plate');
   const cv = document.querySelector('.stage');
@@ -259,16 +296,15 @@ try {
     /* End key → document bottom; Home key → top. Focus the body first so
        the keys scroll the document, not a widget. */
     await page.evaluate("document.body.focus(); window.scrollTo(0, 10)");
+    const yStart = await read(page, "window.scrollY");
     await page.keyboard.press("End");
-    await wait(900);
-    const yEnd = await read(page, "window.scrollY");
+    const yEnd = await settledScrollY(page, yStart);
     verdict(
       yEnd >= geom.doc - geom.vh - 4,
       `End key reaches the document bottom (y=${String(Math.round(yEnd))} of ${String(geom.doc - geom.vh)})`,
     );
     await page.keyboard.press("Home");
-    await wait(900);
-    const yHome = await read(page, "window.scrollY");
+    const yHome = await settledScrollY(page, yEnd);
     verdict(yHome <= 4, `Home key returns to the top (y=${String(Math.round(yHome))})`);
 
     /* The curtain CTA. Scroll until the sheet's CTAs are on screen, click

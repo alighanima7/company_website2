@@ -104,6 +104,36 @@ async function open(w, h, dpr, locale, theme, { reduced = false, perf = true } =
 const to = (page, y) => page.evaluate(`window.scrollTo(0, ${String(Math.round(y))})`);
 const STOP_Y = (g, i) => g.runwayTop + (i + 0.5) * g.stopLen;
 
+/** Program-count BASELINE, taken only once `gl.info.programs` has held
+ *  still for STABLE_FRAMES consecutive rendered frames (cap 10 s). A 500 ms
+ *  poll that saw two equal reads still let a link land a frame later and be
+ *  counted as "during the act" (the 23 → 24 cold-baseline race). This only
+ *  decides WHEN the baseline is read; the flatness assertions are
+ *  unchanged. `stable: false` means the count never settled before the act. */
+const STABLE_FRAMES = 60;
+const stablePrograms = (page) =>
+  page.evaluate(
+    (n, capMs) =>
+      new Promise((resolve) => {
+        const t0 = performance.now();
+        let last = window.__fleet.programs();
+        let held = 0;
+        const tick = () => {
+          const c = window.__fleet.programs();
+          if (c === last) held += 1;
+          else {
+            last = c;
+            held = 0;
+          }
+          if (held >= n || performance.now() - t0 > capMs) resolve({ count: last, stable: held >= n });
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+    STABLE_FRAMES,
+    10000,
+  );
+
 /** Walk from the top through Acts 1–2 to Act 2's end in steps, the way a
  *  visitor arrives (so the map's programs get their natural chance). */
 async function walkToAct2End(page, g) {
@@ -134,7 +164,9 @@ try {
     const s0 = await read(page, "window.__fleet.state()");
     if (s0.enter === 0 && s0.mapKeep === 1) ok(`Act 2 end: enter 0, mapKeep 1`);
     else fail(`Act 2 end not neutral: enter ${String(s0.enter)} mapKeep ${String(s0.mapKeep)}`);
-    const p0 = await read(page, "window.__fleet.programs()");
+    const b0 = await stablePrograms(page);
+    const p0 = b0.count;
+    if (!b0.stable) fail(`program count never held for ${String(STABLE_FRAMES)} frames before the act (walked)`);
     glbRequests = [];
 
     // 4. DOM: observe every style write from here on.
@@ -302,16 +334,13 @@ try {
     /* Baseline only once Act 2's own first frames have linked what Act 2
        needs: a headless reload can sit idle until the first input, and
        the map's programs (not the tour's) would otherwise be counted as
-       "during the act". Nudge, then wait for the count to stop moving. */
+       "during the act". Nudge, then wait until the count has held for
+       STABLE_FRAMES rendered frames (see stablePrograms). */
     await to(page, g2.sectionTop - g2.vh - 3);
     await to(page, g2.sectionTop - g2.vh - 2);
-    let p0 = -1;
-    for (let k = 0; k < 20; k += 1) {
-      await wait(500);
-      const n = await read(page, "window.__fleet.programs()");
-      if (n === p0) break;
-      p0 = n;
-    }
+    const b0 = await stablePrograms(page);
+    const p0 = b0.count;
+    if (!b0.stable) fail(`${theme}: program count never held for ${String(STABLE_FRAMES)} frames before the act (cold)`);
     const s = await read(page, "window.__fleet.state()");
     if (s.enter !== 0) fail(`${theme}: baseline taken inside the act (enter ${String(s.enter)})`);
     for (let i = 0; i < 8; i += 1) {

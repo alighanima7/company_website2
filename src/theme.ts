@@ -163,6 +163,20 @@ export interface ScenePalette {
    *  canvas). Dark needs it — the black units vanish on the night
    *  canvas (verified by A/B renders); light separates fine on paper. */
   readonly stageGlow: string | null;
+  /** Products §4 (desktop pair): whole-device opacity of the device the
+   *  current step does NOT narrate. Owner brief 2026-12-04: plainly
+   *  recognisable as a device, yet clearly the dimmest thing on the stage
+   *  — strictly below the narrated device's 0.22 context parts. The scene
+   *  blends in LINEAR light (the composer's buffer) and is sRGB-encoded
+   *  afterwards, and that curve is steep near black, so on the night
+   *  canvas a low opacity reads stronger than its number. Dark 0.08 is the
+   *  highest value that stayed below the context parts side by side at
+   *  every viewport (0.11 crossed at 1920 wide); its stage glow stays on —
+   *  the body silhouettes against the halo and its label/board sit on the
+   *  lighter ground (fading the halo hid the body and made the label pop).
+   *  Light 0.10. Set from frame measurements (net luminance-gradient
+   *  energy, 3 viewports × AR/EN). */
+  readonly pairGhost: number;
   /** Smart-city window glass bases — tinted dark panes under the
    *  emissive windows (formerly hardcoded in CityScape3D). */
   readonly cityGlassA: string;
@@ -251,6 +265,7 @@ export const SCENE: Record<ThemeMode, ScenePalette> = {
     glowBlending: "normal",
     columnOpacity: 0.95,
     stageGlow: null,
+    pairGhost: 0.1,
     cityGlassA: "#0a3a22",
     cityGlassB: "#0e3e4d",
     // Deep teal body (#0C3845, the --heading ink) and a deepened palm
@@ -332,6 +347,7 @@ export const SCENE: Record<ThemeMode, ScenePalette> = {
     glowBlending: "additive",
     columnOpacity: 0.7,
     stageGlow: "#1E4450",
+    pairGhost: 0.08,
     cityGlassA: "#0a3a22",
     cityGlassB: "#0e3e4d",
     fleetLine: "#5FB7C4",

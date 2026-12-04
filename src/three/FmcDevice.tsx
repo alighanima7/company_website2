@@ -297,6 +297,22 @@ interface FmcDeviceProps {
 /** Opacity every non-narrated part drops to while a focusKey is set. */
 const FOCUS_GHOST = 0.22;
 
+/* The pair member the current step does NOT narrate (§4 desktop) fades to
+   SCENE[theme].pairGhost — light 0.10, dark 0.08 (how they were set: see
+   the token) — BELOW FOCUS_GHOST, so the visual order is unambiguous in
+   both themes:
+
+     narrated part 1.0  >  narrated device's context parts 0.22
+                        >  the other device 0.10 / 0.08
+
+   Its stage glow stays on: in dark it is what keeps the ghost readable as
+   a device (the body silhouettes against the halo).
+
+   (It was a flat 0.28 — above the context parts — which made the device
+   not being talked about read stronger than the narrated device's own
+   shell. Owner decision 2026-12-04: the other device must be clearly the
+   dimmest thing on the stage.) Opacity only, so no program changes. */
+
 export function FmcDevice({
   id,
   showChips = true,
@@ -340,6 +356,10 @@ function FmcModel({
   const entrance = useRef(motionState.reduced ? 1 : 0);
   /** Damped copy of the controlled explode prop (showroom toggle). */
   const expCurrent = useRef(0);
+  /** Damped whole-device ghost (1 = full) — see SCENE[theme].pairGhost. */
+  const ghostK = useRef(1);
+  /** Whether this mount's meshes currently cast (see the ghost block). */
+  const casting = useRef(true);
   // Chip <Html> portals recompute a screen-space transform EVERY frame
   // while mounted — they mount only once the teardown is well open (and
   // never under reduced motion; the DOM spec table carries the content).
@@ -520,6 +540,7 @@ function FmcModel({
         mesh.receiveShadow = true;
       }
     });
+    casting.current = true;
   }, [scene]);
 
   /* Material harmony: keep the authored PBR set and re-grade it per theme
@@ -691,6 +712,41 @@ function FmcModel({
             if (m === undefined) continue;
             if (partKey(p.node.name) !== key) m.opacity = openK * FOCUS_GHOST;
           }
+        }
+      }
+
+      /* The device the current step does NOT narrate fades as a whole, so
+         the eye goes to the narrated one (§4 desktop, where both stand
+         side by side). Damped, so the hand-over from FMC920 to Galileosky
+         10 is a cross-fade; opacity only — `transparent` is already set
+         for life above, so no program is ever asked for. At the intro
+         step (owner null) both stay full. */
+      const wantGhost =
+        focusable && pairShow.owner !== null && pairShow.owner !== id ? SCENE[mode].pairGhost : 1;
+      if (reduced) ghostK.current = wantGhost;
+      else ghostK.current += (wantGhost - ghostK.current) * dampK(0.004, dt);
+      if (ghostK.current < 0.999) {
+        for (const m of fadeMats.assembled) m.opacity *= ghostK.current;
+        for (const m of fadeMats.parts) m.opacity *= ghostK.current;
+      }
+
+      /* Shadows ignore opacity: ghosted, the device would still throw its
+         full key-light shadow onto the daylight catcher — a dark streak
+         with almost nothing above it, the strongest mark the quiet device
+         leaves. The shadow map is all-or-nothing per caster, so the ghost
+         stops casting halfway through its fade: at the midpoint of the two
+         ends, which the incoming device crosses on the SAME frame (both damp
+         with the same law), so the shadow hands over with the narration.
+         castShadow only decides who enters the shadow pass — the depth
+         program the narrated device keeps using — so no program is asked
+         for. Dark theme has no shadow pass; this is then a no-op. */
+      if (focusable) {
+        const cast = ghostK.current > (1 + SCENE[mode].pairGhost) / 2;
+        if (cast !== casting.current) {
+          casting.current = cast;
+          scene.traverse((obj) => {
+            if ((obj as THREE.Mesh).isMesh === true) obj.castShadow = cast;
+          });
         }
       }
     }

@@ -17,6 +17,10 @@
  *                it is hidden on phones.
  *  7. FLAT     — reduced motion renders posters with no runway and no
  *                staged scene.
+ *  8. LAYOUT   — §4 desktop: the two devices' projected boxes never overlap
+ *                each other, the centered card or the rail, stay inside the
+ *                viewport at every band and at the peak of the explode, and
+ *                FMC920 sits on the reading-start side; phones unchanged.
  *
  * Usage: node scripts/check-products-page.mjs
  */
@@ -329,6 +333,103 @@ try {
     verdict(shape.posters >= 6, `every product renders its poster (${String(shape.posters)})`);
     verdict(shape.staged === null && shape.driven === false, "nothing is staged and the scrub never drives");
     await page.close();
+  }
+
+  /* ── 8. §4 LAYOUT (desktop): centered card, one device per side ──────
+     At the middle of every narration band and at the peak of the explode,
+     the two devices' PROJECTED boxes (world AABB of the visible model
+     meshes, its 8 corners projected — conservative) must not overlap each
+     other, the card or the rail, and must sit inside the viewport.
+     FMC920 must be on the reading-start side (right in AR, left in EN),
+     and no device may be fitted below 0.75× of the old "own" size. */
+  console.log("\n8 — §4 layout: centered card, devices either side");
+  {
+    const overlap = (a, b) => !(a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t);
+    for (const [w, h] of [
+      [1366, 768],
+      [1536, 864],
+      [1920, 1080],
+    ]) {
+      for (const locale of ["ar", "en"]) {
+        const page = await open(w, h, "#/products", { locale });
+        const secs = await read(page, SECTIONS);
+        const inside = secs.find((s) => s.id === "inside");
+        const travel = Math.max(1, inside.height - h);
+        const bandsN = 7;
+        const fs = [...Array.from({ length: bandsN }, (_, i) => (i + 0.5) / bandsN), 0.995];
+        const bad = [];
+        let minGap = Infinity;
+        let minScale = Infinity;
+        for (const f of fs) {
+          await page.evaluate(`window.scrollTo(0, ${String(Math.round(inside.top + travel * f))})`);
+          await wait(2600);
+          const s = await read(
+            page,
+            `(() => {
+              const b = window.__pair ? window.__pair.boxes() : null;
+              const c = document.querySelector('.pair-card')?.getBoundingClientRect();
+              const r = document.querySelector('.pp-rail')?.getBoundingClientRect();
+              return { b, card: c ? { l: c.left, r: c.right, t: c.top, b: c.bottom } : null,
+                rail: r && r.width > 0 ? { l: r.left, r: r.right, t: r.top, b: r.bottom } : null,
+                ex: window.__productScroll.current };
+            })()`,
+          );
+          const tag = `f=${f.toFixed(2)}`;
+          if (s.b === null || s.card === null || !s.b.fmc920?.screen || !s.b.galileosky10?.screen) {
+            bad.push(`${tag}: missing boxes/card`);
+            continue;
+          }
+          const F = s.b.fmc920.screen;
+          const G = s.b.galileosky10.screen;
+          minScale = Math.min(minScale, s.b.fmc920.scale, s.b.galileosky10.scale);
+          if (overlap(F, G)) bad.push(`${tag}: devices overlap`);
+          for (const [name, d] of [
+            ["fmc920", F],
+            ["galileosky10", G],
+          ]) {
+            if (overlap(d, s.card)) bad.push(`${tag}: ${name} overlaps the card`);
+            if (s.rail !== null && overlap(d, s.rail)) bad.push(`${tag}: ${name} overlaps the rail`);
+            if (d.l < 0 || d.r > w || d.t < 0 || d.b > h) {
+              bad.push(`${tag}: ${name} leaves the viewport [${[d.l, d.r, d.t, d.b].map(Math.round).join(",")}]`);
+            }
+            minGap = Math.min(minGap, d.r <= s.card.l ? s.card.l - d.r : d.l - s.card.r);
+          }
+          const cardMid = (s.card.l + s.card.r) / 2;
+          const fmcRight = (F.l + F.r) / 2 > cardMid;
+          if (fmcRight !== (locale === "ar")) bad.push(`${tag}: FMC920 on the wrong side`);
+        }
+        verdict(
+          bad.length === 0,
+          `${String(w)}x${String(h)} ${locale}: devices disjoint, clear of card + rail, inside the viewport, FMC920 on the reading-start side` +
+            ` (closest device↔card ${minGap.toFixed(0)}px)${bad.length ? ` — ${bad.slice(0, 4).join("; ")}` : ""}`,
+        );
+        verdict(
+          minScale >= 0.75,
+          `${String(w)}x${String(h)} ${locale}: fitted scale ≥ 0.75× of the old "own" size (min ${minScale.toFixed(3)})`,
+        );
+        await page.close();
+      }
+    }
+
+    // Phones: unchanged — one live device, sibling as its poster note.
+    const phone = await open(390, 844);
+    const secs = await read(phone, SECTIONS);
+    const inside = secs.find((s) => s.id === "inside");
+    await phone.evaluate(
+      `window.scrollTo(0, ${String(Math.round(inside.top + (inside.height - 844) * 0.3))})`,
+    );
+    await wait(2600);
+    const ph = await read(
+      phone,
+      `({ pair: window.__pair !== undefined, card: document.querySelector('.pair-card') !== null,
+         note: document.querySelector('.pp-sibling-note') !== null,
+         sheet: document.querySelector('[data-section=inside] .pp-sheet .pair-step') !== null })`,
+    );
+    verdict(
+      !ph.pair && !ph.card && ph.note && ph.sheet,
+      `phone §4 unchanged: one live device, no centered card, sibling note present (${JSON.stringify(ph)})`,
+    );
+    await phone.close();
   }
 } finally {
   await browser.close();

@@ -17,7 +17,7 @@ import { motionState } from "../motion";
 import { logEvent } from "../perf/timeline";
 import { attachSections, sectionShow } from "../productSections";
 import type { SectionSpec } from "../productSections";
-import { pairShow, PRODUCTS_SHOW } from "../productScroll";
+import { pairLayout, pairShow, PRODUCTS_SHOW } from "../productScroll";
 import { beginDrag, dragRotate, endDrag, resetShowroomView, showroomState } from "../showroom";
 import { setProduct } from "../productState";
 import type { ProductId } from "../productState";
@@ -92,6 +92,42 @@ export function ProductsPage(): JSX.Element {
      crossing, so the DOM follows the stage. */
   const [slice, setSlice] = useState(0);
   const [staged, setStaged] = useState<ProductId | null>(null);
+
+  /* §4's desktop geometry for PairStage: the centered card's and the
+     rail's horizontal edges. Measured on mount, resize, fonts-ready and
+     whenever either box changes size (the rail narrows to dots in §4) —
+     a ResizeObserver, never the scroll handler. */
+  const railRef = useRef<HTMLElement | null>(null);
+  const pairCardRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (flat || phone) {
+      pairLayout.ready = false;
+      return undefined;
+    }
+    const card = pairCardRef.current;
+    if (card === null) return undefined;
+    const measure = (): void => {
+      const c = card.getBoundingClientRect();
+      const rail = railRef.current;
+      const r = rail === null ? null : rail.getBoundingClientRect();
+      pairLayout.cardL = c.left;
+      pairLayout.cardR = c.right;
+      pairLayout.railL = r === null || r.width === 0 ? 0 : r.left;
+      pairLayout.railR = r === null || r.width === 0 ? 0 : r.right;
+      pairLayout.ready = c.width > 0;
+    };
+    measure();
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    ro?.observe(card);
+    if (railRef.current !== null) ro?.observe(railRef.current);
+    window.addEventListener("resize", measure);
+    void document.fonts?.ready.then(measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+      pairLayout.ready = false;
+    };
+  }, [flat, phone]);
 
   /* ── The section spec ──────────────────────────────────────────────
      One slice per product the section stages. §4's slices are its
@@ -417,7 +453,14 @@ export function ProductsPage(): JSX.Element {
           Anchors, so it works with keyboard and without JS; the active
           class comes from the IntersectionObserver above. Hidden on
           phones (it would sit over the stage and the tab bar). */}
-      <nav className="pp-rail" aria-label={PRODUCTS_PAGE.h2[l]}>
+      {/* In §4 on desktop the rail collapses to its dots (labels on
+          hover/focus): the centered card leaves each device one column,
+          and the rail's labels would eat a third of the inline-end one. */}
+      <nav
+        className={`pp-rail${!phone && activeSection === "inside" ? " is-compact" : ""}`}
+        aria-label={PRODUCTS_PAGE.h2[l]}
+        ref={railRef}
+      >
         {[
           { id: "intro", label: PRODUCTS_PAGE.h2[l] },
           { id: "process", label: PRODUCTS_PAGE.process.heading[l] },
@@ -439,6 +482,8 @@ export function ProductsPage(): JSX.Element {
             }}
           >
             <span className="pp-rail-dot" aria-hidden="true" />
+            {/* Compact rail: CSS lifts this label out of the flow and shows
+                it as a pill on hover/focus only — still the link's text. */}
             <span className="pp-rail-label">{s.label}</span>
           </a>
         ))}
@@ -547,6 +592,65 @@ export function ProductsPage(): JSX.Element {
         style={{ height: lvh(S.pin + band * insideBandCount) }}
       >
         {stageBand(PRODUCTS_PAGE.pair.heading[l], PRODUCTS_PAGE.pair.cue[l])}
+        {!phone ? (
+          /* DESKTOP: ONE centered card — step counter, progress, the
+             narrated part, one line about it, and which device it belongs
+             to. The two devices stand in the free columns either side
+             (PairStage fits them to this card's measured edges). The
+             product's bullets and quote button live in §5's CTA. */
+          <div className="pp-panel pp-panel-center">
+            <div className="pp-sheet pair-card" ref={pairCardRef}>
+              <h2 className="sr-only">{PRODUCTS_PAGE.pair.heading[l]}</h2>
+              <div className="pair-step" key={`band-${String(step)}`}>
+                <p className="pair-step-kicker mono" dir="ltr">
+                  {PRODUCTS_PAGE.pair.kicker} · {String(step).padStart(2, "0")}/
+                  {String(insideBandCount - 1).padStart(2, "0")}
+                </p>
+                <div className="pair-progress" aria-hidden="true">
+                  {Array.from({ length: insideBandCount }, (_, i) => (
+                    <span key={i} className={i <= step ? "on" : ""} />
+                  ))}
+                </div>
+                <p className="pair-step-title">
+                  {quietTodo(
+                    activeBand === null
+                      ? PRODUCTS_PAGE.pair.introTitle[l]
+                      : activeBand.callout.desc[l],
+                  )}
+                </p>
+                {activeBand === null ? (
+                  /* The intro line is prose in the page's language — NOT
+                     the LTR mono tag line (in Arabic that put the full
+                     stop at the wrong end). */
+                  <p className="pair-step-desc">{PRODUCTS_PAGE.pair.introDesc[l]}</p>
+                ) : (
+                  <p className="pair-step-sub mono" dir="ltr">
+                    {quietTodo(`${activeBand.callout.tag} · ${activeBand.callout.spec}`)}
+                  </p>
+                )}
+              </div>
+              <p className="pair-card-product">
+                {activeBand === null ? (
+                  <span className="pair-card-name">
+                    {(["fmc920", "galileosky10"] as ProductId[])
+                      .map((id) => product(id)?.name[l] ?? "")
+                      .join(" · ")}
+                  </span>
+                ) : (
+                  <>
+                    <span className="kicker mono" dir="ltr">
+                      {(() => {
+                        const p = product(activeBand.owner);
+                        return p === undefined ? "" : quietTodo(productKicker(p));
+                      })()}
+                    </span>
+                    <span className="pair-card-name">{product(activeBand.owner)?.name[l] ?? ""}</span>
+                  </>
+                )}
+              </p>
+            </div>
+          </div>
+        ) : (
         <div className="pp-panel">
           <div className="pp-sheet">
           <h2 className="pp-heading">{PRODUCTS_PAGE.pair.heading[l]}</h2>
@@ -593,6 +697,7 @@ export function ProductsPage(): JSX.Element {
           )}
           </div>
         </div>
+        )}
       </div>
 
       {/* ── 5 · CTA ───────────────────────────────────────────────── */}
@@ -609,6 +714,29 @@ export function ProductsPage(): JSX.Element {
         </a>
       </section>
     </div>
+  );
+}
+
+/** Quiet placeholder rendering (§4's card): every "[TODO]" becomes a small
+ *  dashed-outline badge, and the text after it is set faint and smaller —
+ *  still visibly a placeholder, never hidden, just not shouting at a demo
+ *  audience. Text without a placeholder passes through untouched. */
+function quietTodo(text: string): JSX.Element | string {
+  if (!text.includes("[TODO]")) return text;
+  const pieces = text.split("[TODO]");
+  return (
+    <>
+      {pieces.map((piece, i) => (
+        <span key={i}>
+          {i > 0 && (
+            <span className="todo-badge mono" dir="ltr">
+              TODO
+            </span>
+          )}
+          {piece !== "" && <span className={i > 0 ? "todo-text" : undefined}>{piece}</span>}
+        </span>
+      ))}
+    </>
   );
 }
 

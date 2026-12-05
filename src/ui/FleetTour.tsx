@@ -32,13 +32,23 @@ export function FleetTour({ live }: { live: boolean }): JSX.Element {
   return (
     <section className={`home-fleet${live ? "" : " is-static"}`} aria-labelledby="fleet-h2">
       <div className="fleet-head">
-        <p className="kicker mono reveal" dir="ltr">
-          {FLEET_TOUR.kicker}
-        </p>
-        <h2 id="fleet-h2" className="reveal">
-          {FLEET_TOUR.h2[l]}
-        </h2>
-        <p className="lead reveal">{FLEET_TOUR.lead[l]}</p>
+        {/* Gate 13: each line has its own plain wrapper. While the tour is
+            live, fleetTour fades the WRAPPER as the line nears the fixed
+            top chrome; the line keeps its one-shot .reveal, whose opacity
+            transition would otherwise animate (and lag) every write. */}
+        <div className="fleet-head-line">
+          <p className="kicker mono reveal" dir="ltr">
+            {FLEET_TOUR.kicker}
+          </p>
+        </div>
+        <div className="fleet-head-line">
+          <h2 id="fleet-h2" className="reveal">
+            {FLEET_TOUR.h2[l]}
+          </h2>
+        </div>
+        <div className="fleet-head-line">
+          <p className="lead reveal">{FLEET_TOUR.lead[l]}</p>
+        </div>
       </div>
       {live ? <FleetLive l={l} /> : <FleetStatic l={l} />}
     </section>
@@ -96,7 +106,9 @@ function FleetLive({ l }: { l: Locale }): JSX.Element {
     const pin = pinRef.current;
     const section = runway?.closest<HTMLElement>(".home-fleet") ?? null;
     if (runway === null || pin === null || section === null) return undefined;
-    const h = attachFleetTour(section, runway, pin);
+    // The head is FleetTour's (it renders in both modes); the live tour fades it.
+    const head = Array.from(section.querySelectorAll<HTMLElement>(".fleet-head-line"));
+    const h = attachFleetTour(section, runway, pin, head);
     handle.current = h;
     void document.fonts?.ready.then(h.remeasure);
     return () => {

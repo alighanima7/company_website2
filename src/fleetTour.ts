@@ -13,10 +13,13 @@ import { viewport } from "./responsive";
  *    `stop`, `exit`); the camera rig damps them once per frame
  *    (`dampFleet`), and the scene reads the damped copies. All motion of
  *    the tour therefore lives INSIDE the canvas.
- *  · The only DOM consequence is the integer stop `index`, published to
+ *  · The DOM consequences are the integer stop `index`, published to
  *    React subscribers when it CHANGES (eight renders for a full pass) —
- *    the card's content swap and the rail's state. No per-frame DOM write
- *    of any kind; the card rides `position: sticky` (native scroll).
+ *    the card's content swap and the rail's state — and the head fade
+ *    (Gate 13): the OPACITY of the three head lines, written only inside
+ *    their fade window under the top chrome and only when it moves. No
+ *    transform is ever written; the card rides `position: sticky`
+ *    (native scroll).
  *
  * The store is attached by FleetTour only when the tour can play (not
  * reduced motion, GL alive). Detached, `attached` is false and every
@@ -38,6 +41,12 @@ export const FLEET_SHOW = {
   stopPhone: 45,
   /** Exit window after the pin releases, in viewport heights. */
   exitVh: 0.6,
+  /** Gate 13 — the head fade. The head (kicker, h2, lead) scrolls with
+   *  the page while the chrome is fixed, so each line reaches opacity 0
+   *  when its top is `headGap` px below the top chrome's bottom edge,
+   *  fading over the `headFade` px of scroll before that. */
+  headGap: 12,
+  headFade: 36,
 } as const;
 
 export interface FleetState {
@@ -140,21 +149,59 @@ function docTop(el: HTMLElement): number {
   return el.getBoundingClientRect().top + window.scrollY;
 }
 
+/** The fixed TOP chrome's bottom edge, viewport px: brand, nav pill,
+ *  toggles. Only chrome in the viewport's upper half counts, which leaves
+ *  out the phone's bottom tab bar; the notch inset needs no term, the real
+ *  rects already sit below it (the same rule as Home's `--hero-chrome`
+ *  measure in HomePage.tsx). Layout read — measure() only. */
+function topChromeBottom(): number {
+  let bottom = 0;
+  for (const sel of [".site-nav", ".hud-brand", ".theme-toggle", ".lang-toggle"]) {
+    const el = document.querySelector(sel);
+    if (el === null) continue;
+    const r = el.getBoundingClientRect();
+    if (r.height < 1 || (r.top + r.bottom) / 2 > window.innerHeight / 2) continue;
+    bottom = Math.max(bottom, r.bottom);
+  }
+  return bottom;
+}
+
 /**
  * Attach the act. `section` is the whole tour block (head + runway),
  * `runway` the pinned track, `pin` its 100lvh sticky child — whose own
  * height is the lvh probe, so the runway is sized off the LARGE viewport
- * exactly like the hero runway is.
+ * exactly like the hero runway is. `head` holds the head lines' wrappers
+ * (kicker, h2, lead), which the head fade writes to.
  */
 export function attachFleetTour(
   section: HTMLElement,
   runway: HTMLElement,
   pin: HTMLElement,
+  head: readonly HTMLElement[],
 ): FleetHandle {
   let sectionTop = 0;
   let runwayTop = 0;
   let stopLen = 1;
   let vh = 1;
+  /* The head fade (Gate 13): each line's document top, the viewport line
+     where a line reaches opacity 0, and the opacity last written to each
+     (1 = no inline style). */
+  let headTops: number[] = [];
+  let chromeLine = 0;
+  const headOp: number[] = head.map(() => 1);
+
+  /* Writes only when a line's opacity moves by ≥ 1/64 or lands on an end,
+     so outside the fade window (fully shown or fully gone) nothing is
+     written at all. OPACITY only, on the wrapper: the line's own .reveal
+     transition would otherwise animate, and so lag, every write. */
+  const writeHead = (i: number, op: number): void => {
+    const el = head[i];
+    const was = headOp[i];
+    if (el === undefined || was === undefined || op === was) return;
+    if (op !== 0 && op !== 1 && Math.abs(op - was) < 1 / 64) return;
+    headOp[i] = op;
+    el.style.opacity = op === 1 ? "" : op.toFixed(3);
+  };
 
   const onScroll = timedCall("scroll:fleet", (): void => {
     const y = window.scrollY;
@@ -164,6 +211,13 @@ export function attachFleetTour(
     s.stop = Math.min(FLEET_STOPS, Math.max(0, (y - runwayTop) / stopLen));
     s.exit = clamp01((y - (runwayTop + FLEET_STOPS * stopLen)) / Math.max(1, FLEET_SHOW.exitVh * vh));
     setIndex(Math.min(FLEET_STOPS - 1, Math.floor(s.stop)));
+    /* The head scrolls with the page while the chrome is fixed: each line
+       fades out just before its top would pass under the chrome. A pure
+       function of scrollY from cached tops — exact at any scroll speed. */
+    for (let i = 0; i < head.length; i += 1) {
+      const top = headTops[i] ?? Infinity;
+      writeHead(i, clamp01((top - y - chromeLine) / FLEET_SHOW.headFade));
+    }
   });
 
   const measure = (): void => {
@@ -178,6 +232,8 @@ export function attachFleetTour(
     sectionTop = docTop(section);
     runwayTop = docTop(runway);
     vh = Math.max(1, window.innerHeight);
+    chromeLine = topChromeBottom() + FLEET_SHOW.headGap;
+    headTops = head.map(docTop);
     onScroll();
   };
 
@@ -205,6 +261,8 @@ export function attachFleetTour(
       ro?.disconnect();
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", measure);
+      // The head outlives the live tour (the static fallback shows it too).
+      for (const el of head) el.style.opacity = "";
       fleetTour.attached = false;
       fleetTour.enter = 0;
       fleetTour.enterC = 0;

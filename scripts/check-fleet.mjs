@@ -28,6 +28,13 @@
  * 12. FRAMES    - scripted sweep through the act, dark + light: p50/p95/
  *                 max frame interval, frames > 33ms, long tasks (report;
  *                 fails if p95 > 20ms or any long task > 50ms).
+ * 13. HEAD      - Gate 13: the head (kicker, h2, lead) vs the fixed top
+ *                 chrome, swept in 8px steps until the head has left:
+ *                 any line whose box meets the chrome has effective
+ *                 opacity <= 0.05, and a line clear of it by >= 50px is
+ *                 fully opaque. Desktop 1366/1536/1920 and phone 390, AR
+ *                 and EN. Sweeping the pinned stops writes nothing to the
+ *                 head.
  *
  * Usage: npm run build && node scripts/check-fleet.mjs
  */
@@ -103,6 +110,11 @@ async function open(w, h, dpr, locale, theme, { reduced = false, perf = true } =
 
 const to = (page, y) => page.evaluate(`window.scrollTo(0, ${String(Math.round(y))})`);
 const STOP_Y = (g, i) => g.runwayTop + (i + 0.5) * g.stopLen;
+/** Two rendered frames: a programmatic scroll's `scroll` event is
+ *  dispatched at the next frame, so a read right after scrollTo can still
+ *  see the previous position's writes. */
+const frames2 = (page) =>
+  page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
 
 /** Program-count BASELINE, taken only once `gl.info.programs` has held
  *  still for STABLE_FRAMES consecutive rendered frames (cap 10 s). A 500 ms
@@ -387,6 +399,98 @@ try {
     if (r.count === "04 / 08" && r.tagVis) ok(`${locale}: counter "${r.count}", SAMPLE badge on screen`);
     else fail(`${locale}: counter "${r.count}" tagVis ${String(r.tagVis)}`);
     await page.close();
+  }
+
+  /* ── 13. HEAD vs the fixed top chrome (Gate 13) ───────────────────── */
+  console.log("\n[head vs chrome — entry sweep, 8px steps]");
+  {
+    /* Top chrome = fleetTour's rule (and Home's --hero-chrome): brand, nav
+       pill, toggles, upper half of the viewport only, so the phone's
+       bottom tab bar is not top chrome. A line's opacity is EFFECTIVE —
+       the product up its ancestor chain, since the fade is on its wrapper. */
+    const HEADSTEP = `(() => {
+      const chrome = [];
+      for (const sel of ['.site-nav', '.hud-brand', '.theme-toggle', '.lang-toggle']) {
+        const el = document.querySelector(sel);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (r.height < 1 || (r.top + r.bottom) / 2 > innerHeight / 2) continue;
+        chrome.push({ t: r.top, b: r.bottom, l: r.left, r: r.right });
+      }
+      const head = document.querySelector('.fleet-head');
+      const lines = [['kicker', '.kicker'], ['h2', '#fleet-h2'], ['lead', '.lead']].map(([name, sel]) => {
+        const el = head.querySelector(sel);
+        const r = el.getBoundingClientRect();
+        let op = 1;
+        for (let e = el; e && e !== document.documentElement; e = e.parentElement) op *= Number(getComputedStyle(e).opacity);
+        return { name, t: r.top, b: r.bottom, l: r.left, r: r.right, op };
+      });
+      return { y: Math.round(scrollY), chrome, lines };
+    })()`;
+    const HEADBOX =
+      "(() => { const r = document.querySelector('.fleet-head').getBoundingClientRect(); return { t: r.top + scrollY, b: r.bottom + scrollY }; })()";
+    for (const [w, h, dpr] of [[1366, 768, 1], [1536, 864, 1], [1920, 1080, 1], [390, 844, 2]]) {
+      for (const locale of ["ar", "en"]) {
+        const cell = `${String(w)}x${String(h)} ${locale}`;
+        const page = await open(w, h, dpr, locale, "dark");
+        const g = await read(page, GEOM);
+        if (!g.live) {
+          fail(`${cell}: the tour is not live`);
+          await page.close();
+          continue;
+        }
+        const D = await read(page, HEADBOX);
+        /* Let the one-shot reveals finish first (their 0.65s opacity
+           transition is not what this measures), then sweep UP through
+           the chrome until the head's bottom has left the viewport top. */
+        await to(page, D.t - 120);
+        await wait(1500);
+        let crossings = 0;
+        let worst = 0;
+        const bad = [];
+        const early = [];
+        for (let y = Math.round(D.t - 200); y <= Math.round(D.b); y += 8) {
+          await to(page, y);
+          await frames2(page);
+          const s = await read(page, HEADSTEP);
+          const chromeBottom = Math.max(0, ...s.chrome.map((c) => c.b));
+          for (const ln of s.lines) {
+            const meets = s.chrome.some(
+              (c) => Math.min(c.r, ln.r) - Math.max(c.l, ln.l) > 0 && Math.min(c.b, ln.b) - Math.max(c.t, ln.t) > 0,
+            );
+            if (meets) {
+              crossings += 1;
+              worst = Math.max(worst, ln.op);
+              if (ln.op > 0.05) bad.push(`${ln.name} y=${String(s.y)} op ${ln.op.toFixed(2)}`);
+            } else if (ln.t >= chromeBottom + 50 && ln.op < 0.99) {
+              early.push(`${ln.name} y=${String(s.y)} top ${String(Math.round(ln.t))} op ${ln.op.toFixed(2)}`);
+            }
+          }
+        }
+        if (crossings === 0) fail(`${cell}: the sweep never put a head line on the chrome (nothing tested)`);
+        else if (bad.length === 0) {
+          ok(`${cell}: ${String(crossings)} line-on-chrome samples, all faded (max opacity ${worst.toFixed(3)})`);
+        } else fail(`${cell}: a head line shows on the chrome: ${bad.slice(0, 4).join(" | ")}`);
+        if (early.length === 0) ok(`${cell}: every line >= 50px clear of the chrome is fully opaque`);
+        else fail(`${cell}: a line faded while clear of the chrome: ${early.slice(0, 4).join(" | ")}`);
+        if (w === 1366 && locale === "ar") {
+          /* Outside the window nothing is written: sweep the eight stops
+             (the head is above the viewport) with an observer on it. */
+          await page.evaluate(`(() => { window.__headWrites = 0;
+            window.__headMO = new MutationObserver((l) => { window.__headWrites += l.length; });
+            window.__headMO.observe(document.querySelector('.fleet-head'), { attributes: true, attributeFilter: ['style'], subtree: true }); })()`);
+          for (let i = 0; i < 8; i += 1) {
+            await to(page, STOP_Y(g, i));
+            await frames2(page);
+            await wait(120);
+          }
+          const n = await read(page, "window.__headWrites");
+          if (n === 0) ok(`${cell}: sweeping the 8 stops writes nothing to the head (0)`);
+          else fail(`${cell}: ${String(n)} style write(s) to the head while it was off screen`);
+        }
+        await page.close();
+      }
+    }
   }
 
   /* ── STATIC (reduced motion) ──────────────────────────────────────── */

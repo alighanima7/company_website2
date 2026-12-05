@@ -5,7 +5,7 @@ import { PERF } from "./perf/probe";
 import { PRODUCTS_SHOW, productScroll } from "./productScroll";
 import { getProduct, setProduct } from "./productState";
 import type { ProductId } from "./productState";
-import { MOBILE_MAX_PX } from "./responsive";
+import { MOBILE_MAX_PX, PHONE_LAYOUT_MAX_PX } from "./responsive";
 
 /**
  * The products page's scroll engine (Gate 11).
@@ -28,7 +28,8 @@ import { MOBILE_MAX_PX } from "./responsive";
  *    visual follows from the canvas reading those in `useFrame`, or from a
  *    class toggled on a CROSSING (never per event). The one exception is
  *    the stage veil's OPACITY (Gate 13), written only inside the two
- *    sheet-edge windows and only when it moves (see below).
+ *    sheet-edge windows (and, on phones, the seam dips of Gate 13 Part 2)
+ *    and only when it moves (see below).
  *  · A crossing — the active slice changing — is the only moment anything
  *    coarse happens: the scene swaps, the warm policy runs, the URL's `?p=`
  *    is rewritten. At most a handful per full-page scroll.
@@ -230,6 +231,10 @@ export function attachSections(
   /** Each opaque sheet's document edges, and the device zone of the 3D
    *  section on either side of it in the current composition. */
   const sheets: { top: number; bottom: number; prev: VeilZone | null; next: VeilZone | null }[] = [];
+  /** Phones (Gate 13 Part 2): the document tops of the 3D sections that
+   *  follow another 3D section — the seams where a stacked sheet docks
+   *  and the device swaps in view. Empty on tablet/desktop. */
+  const seams: number[] = [];
   /** The zones are fractions of the CANVAS, which is 100lvh tall — not
    *  innerHeight while an iOS toolbar is showing. */
   let stageH = window.innerHeight;
@@ -279,6 +284,17 @@ export function attachSections(
         next: zoneOf(measured[i + 1]?.slices.find((s) => s.warmup !== true)),
       });
     });
+    // The stacked phone layout is ProductsPage's (≤820 px), read here
+    // from the width for the same reason as the zones above.
+    seams.length = 0;
+    if (window.innerWidth <= PHONE_LAYOUT_MAX_PX) {
+      measured.forEach((m, i) => {
+        const prev = measured[i - 1];
+        if (prev !== undefined && !prev.sheet && !m.sheet && prev.slices.length > 0 && m.slices.length > 0) {
+          seams.push(m.top);
+        }
+      });
+    }
   };
 
   /* 1 while every sheet is at least margin + ramp clear of the zone it
@@ -300,6 +316,14 @@ export function attachSections(
             ? top - s.prev.bottom
             : Infinity;
       op = Math.min(op, clamp01((gap - margin) / ramp));
+    }
+    /* Phones: 0 exactly where the viewport's middle — the engine's own
+       probe, i.e. the swap — meets a seam, back to 1 a `seam` either side.
+       innerHeight is a viewport property, not a layout read. */
+    if (seams.length > 0) {
+      const mid = y + window.innerHeight * 0.5;
+      const half = stageH * PRODUCTS_SHOW.veil.seam;
+      for (const s of seams) op = Math.min(op, clamp01(Math.abs(s - mid) / half));
     }
     return op;
   };

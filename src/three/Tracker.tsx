@@ -8,6 +8,7 @@ import { PART_CALLOUTS } from "../content";
 import { useLocale } from "../locale";
 import { lerp, motionState, phase } from "../motion";
 import { bumpDiag, FLAGS, timedFrame } from "../perf/probe";
+import { pairLayout } from "../productScroll";
 import { markStageLoading, markStageReady, showroomState } from "../showroom";
 import { useIsMobile, useViewportTier } from "../responsive";
 import { suspenseFallback } from "../perf/SuspenseProbe";
@@ -99,6 +100,57 @@ const SPOTS: readonly SpotSpec[] = [
 
 const SPOT_WAVE = new Map<string, 0 | 1>(SPOTS.map((s) => [s.id, s.wave]));
 
+/* Gate 13 Part 2 (AR desktop): as the unit turns, the ring swung the GPS
+   MODULE chip over the products rail's first entries. A chip whose box
+   would reach into the rail's box is held beside the rail instead —
+   horizontally only, sized by the chip's CSS caps at drei's own
+   distanceFactor scale (no per-frame layout reads); the rail box is
+   ProductsPage's resize-time measure. With no measured rail (phones, flat
+   page, other routes) this is exactly drei's default projection.
+   Where a chip's box lies: drei's `center` box is absolutely positioned
+   in a zero-width wrapper, so in RTL it takes its static position from
+   the RIGHT and the chip sits one chip-width left of its anchor —
+   [x − 1.5w, x − 0.5w] — while LTR centres it, [x − 0.5w, x + 0.5w]
+   (measured, 1536 AR). Every AR chip has always sat so; only the clamp
+   accounts for it, nothing else moves. */
+const CHIP_W = 210; // .callout max-width
+const CHIP_H = 80; // three rows of the desktop chip
+const RAIL_CLEAR = 12;
+const CHIP_AT = new THREE.Vector3();
+const CAM_AT = new THREE.Vector3();
+
+function railSafe(
+  rtl: boolean,
+  distanceFactor: number,
+): (el: THREE.Object3D, camera: THREE.Camera, size: { width: number; height: number }) => number[] {
+  return (el, camera, size) => {
+    CHIP_AT.setFromMatrixPosition(el.matrixWorld);
+    const dist = CHIP_AT.distanceTo(CAM_AT.setFromMatrixPosition(camera.matrixWorld));
+    CHIP_AT.project(camera);
+    const hw = size.width / 2;
+    const hh = size.height / 2;
+    let x = CHIP_AT.x * hw + hw;
+    const y = -(CHIP_AT.y * hh) + hh;
+    const L = pairLayout;
+    const persp = camera as THREE.PerspectiveCamera;
+    if (L.ready && L.railR > L.railL && persp.isPerspectiveCamera === true && dist > 0) {
+      // drei's scale for a distanceFactor chip (its objectScale × factor).
+      const s = distanceFactor / (2 * Math.tan((persp.fov * Math.PI) / 360) * dist);
+      const w = CHIP_W * s;
+      const h = CHIP_H * s;
+      if (y + h / 2 > L.railT && y - h / 2 < L.railB) {
+        const toLeft = rtl ? 1.5 * w : 0.5 * w; // anchor → the chip's left edge
+        const toRight = rtl ? -0.5 * w : 0.5 * w; // anchor → its right edge
+        x =
+          (L.railL + L.railR) / 2 < hw
+            ? Math.max(x, L.railR + RAIL_CLEAR + toLeft)
+            : Math.min(x, L.railL - RAIL_CLEAR - toRight);
+      }
+    }
+    return [x, y];
+  };
+}
+
 /** Suspense shell: the GLB decodes off the critical path — the stage's
  *  lights and the page DOM never wait on it. */
 export function Tracker(): JSX.Element {
@@ -123,6 +175,8 @@ function TrackerModel(): JSX.Element {
   const locale = useLocale();
   const isMobile = useIsMobile();
   const tier = useViewportTier();
+  // The chips' screen placement, kept off the products rail (see railSafe).
+  const chipPosition = useMemo(() => railSafe(locale === "ar", isMobile ? 4.5 : 5.5), [locale, isMobile]);
 
   const gltf = useGLTF(MODEL_URL, false, true);
   /* PER-MOUNT CLONE — `useGLTF` hands the SAME scene object to every mount and
@@ -313,6 +367,7 @@ function TrackerModel(): JSX.Element {
         center
         distanceFactor={isMobile ? 4.5 : 5.5}
         position={[spot.labelAt[0] * squeeze, spot.labelAt[1] * squeeze, spot.labelAt[2] * squeeze]}
+        calculatePosition={chipPosition}
         zIndexRange={[20, 11]}
       >
         <div

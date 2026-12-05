@@ -14,6 +14,7 @@
     "check:launch": "node scripts/check-launch.mjs",
     "check:deploy": "node scripts/check-deploy.mjs",
     "check:products": "node scripts/check-products-page.mjs",
+    "check:phone": "node scripts/check-phone.mjs",
     "check:timeline": "node scripts/check-timeline.mjs",
     "check:suspense": "node scripts/check-suspense.mjs",
     "check:hero": "node scripts/check-hero4b.mjs",

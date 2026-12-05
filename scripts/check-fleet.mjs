@@ -34,7 +34,9 @@
  *                 opacity <= 0.05, and a line clear of it by >= 50px is
  *                 fully opaque. Desktop 1366/1536/1920 and phone 390, AR
  *                 and EN. Sweeping the pinned stops writes nothing to the
- *                 head.
+ *                 head. Phones (Gate 13 Part 2) fade at the DOCKED card's
+ *                 top instead: no visible line above it, and a line 50px
+ *                 below it is fully opaque.
  *
  * Usage: npm run build && node scripts/check-fleet.mjs
  */
@@ -425,7 +427,8 @@ try {
         for (let e = el; e && e !== document.documentElement; e = e.parentElement) op *= Number(getComputedStyle(e).opacity);
         return { name, t: r.top, b: r.bottom, l: r.left, r: r.right, op };
       });
-      return { y: Math.round(scrollY), chrome, lines };
+      const card = document.querySelector('.fleet-pin .fleet-card');
+      return { y: Math.round(scrollY), chrome, lines, dock: card ? card.offsetTop : 0 };
     })()`;
     const HEADBOX =
       "(() => { const r = document.querySelector('.fleet-head').getBoundingClientRect(); return { t: r.top + scrollY, b: r.bottom + scrollY }; })()";
@@ -449,11 +452,17 @@ try {
         let worst = 0;
         const bad = [];
         const early = [];
+        const inBand = [];
+        /* Gate 13 Part 2: on phones the head is gone before it reaches the
+           bus band, so its fade line is the DOCKED card's top (the band's
+           lower edge) rather than the chrome; tablet/desktop unchanged. */
+        const phoneFade = w < 768;
         for (let y = Math.round(D.t - 200); y <= Math.round(D.b); y += 8) {
           await to(page, y);
           await frames2(page);
           const s = await read(page, HEADSTEP);
           const chromeBottom = Math.max(0, ...s.chrome.map((c) => c.b));
+          const fadeAt = phoneFade ? Math.max(chromeBottom, s.dock) : chromeBottom;
           for (const ln of s.lines) {
             const meets = s.chrome.some(
               (c) => Math.min(c.r, ln.r) - Math.max(c.l, ln.l) > 0 && Math.min(c.b, ln.b) - Math.max(c.t, ln.t) > 0,
@@ -462,8 +471,11 @@ try {
               crossings += 1;
               worst = Math.max(worst, ln.op);
               if (ln.op > 0.05) bad.push(`${ln.name} y=${String(s.y)} op ${ln.op.toFixed(2)}`);
-            } else if (ln.t >= chromeBottom + 50 && ln.op < 0.99) {
+            } else if (ln.t >= fadeAt + 50 && ln.op < 0.99) {
               early.push(`${ln.name} y=${String(s.y)} top ${String(Math.round(ln.t))} op ${ln.op.toFixed(2)}`);
+            }
+            if (phoneFade && ln.op > 0.05 && ln.t < s.dock - 1) {
+              inBand.push(`${ln.name} y=${String(s.y)} top ${String(Math.round(ln.t))} op ${ln.op.toFixed(2)}`);
             }
           }
         }
@@ -471,8 +483,13 @@ try {
         else if (bad.length === 0) {
           ok(`${cell}: ${String(crossings)} line-on-chrome samples, all faded (max opacity ${worst.toFixed(3)})`);
         } else fail(`${cell}: a head line shows on the chrome: ${bad.slice(0, 4).join(" | ")}`);
-        if (early.length === 0) ok(`${cell}: every line >= 50px clear of the chrome is fully opaque`);
-        else fail(`${cell}: a line faded while clear of the chrome: ${early.slice(0, 4).join(" | ")}`);
+        const clear = phoneFade ? "below the docked card's top" : "clear of the chrome";
+        if (early.length === 0) ok(`${cell}: every line >= 50px ${clear} is fully opaque`);
+        else fail(`${cell}: a line faded while ${clear}: ${early.slice(0, 4).join(" | ")}`);
+        if (phoneFade) {
+          if (inBand.length === 0) ok(`${cell}: no visible head line in the bus band above the docked card`);
+          else fail(`${cell}: a head line shows in the bus band: ${inBand.slice(0, 4).join(" | ")}`);
+        }
         if (w === 1366 && locale === "ar") {
           /* Outside the window nothing is written: sweep the eight stops
              (the head is above the viewport) with an observer on it. */

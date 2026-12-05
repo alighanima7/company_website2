@@ -128,9 +128,13 @@ export function ProductsPage(): JSX.Element {
      crossing, so the DOM follows the stage. */
   const [slice, setSlice] = useState(0);
   const [staged, setStaged] = useState<ProductId | null>(null);
+  /* Phones: which product's feature lines are open behind the
+     "Specifications" disclosure (Gate 13 Part 2). */
+  const [specsOpen, setSpecsOpen] = useState<ProductId | null>(null);
 
   /* §4's desktop geometry for PairStage: the centered card's and the
-     rail's horizontal edges. Measured on mount, resize, fonts-ready and
+     rail's horizontal edges (plus the rail's vertical ones, which keep
+     Tracker's callout chips off it). Measured on mount, resize, fonts-ready and
      whenever either box changes size (the rail narrows to dots in §4) —
      a ResizeObserver, never the scroll handler. */
   const railRef = useRef<HTMLElement | null>(null);
@@ -150,6 +154,8 @@ export function ProductsPage(): JSX.Element {
       pairLayout.cardR = c.right;
       pairLayout.railL = r === null || r.width === 0 ? 0 : r.left;
       pairLayout.railR = r === null || r.width === 0 ? 0 : r.right;
+      pairLayout.railT = r === null || r.width === 0 ? 0 : r.top;
+      pairLayout.railB = r === null || r.width === 0 ? 0 : r.bottom;
       pairLayout.ready = c.width > 0;
     };
     measure();
@@ -417,36 +423,117 @@ export function ProductsPage(): JSX.Element {
     </section>
   );
 
-  /** A product's quiet facts block — the three feature lines and the spec
-   *  rows, all existing copy. */
-  const facts = (p: Product): JSX.Element => (
-    <>
-      <ul className="pp-features">
-        {productFeatures(p).map((f) => (
-          <li key={f.en}>{f[l]}</li>
-        ))}
-      </ul>
+  /* The phone sheets carry only the active item (Gate 13 Part 2); the flat
+     rendering is plain flow with room for everything, so it keeps all. */
+  const compact = phone && !flat;
+
+  /** A product's quiet facts block — the three feature lines and the quote
+   *  button, all existing copy. On a phone sheet the lines sit behind a
+   *  disclosure labelled with the existing «المواصفات» / "Specifications",
+   *  beside the button, so the button always clears the tab bar;
+   *  `specs: false` (§4's phone card) leaves the lines out entirely. */
+  const facts = (p: Product, specs = true): JSX.Element => {
+    const lines = productFeatures(p);
+    const allTodo = lines.every((f) => isTodo(f[l]));
+    const listId = `pp-specs-${p.id}`;
+    const open = specsOpen === p.id;
+    const quote = (
       <a className="btn primary pp-quote" href={`${hrefFor("requests")}?product=${p.id}`}>
         {COPY.showroom.quoteCta[l]}
       </a>
-    </>
-  );
+    );
+    if (compact && !specs) return quote;
+    const list = (
+      <ul
+        className="pp-features"
+        id={compact ? listId : undefined}
+        hidden={compact && !open}
+        data-todo={allTodo ? "" : undefined}
+      >
+        {lines.map((f) => (
+          <li key={f.en} data-todo={todoAttr(f[l])}>
+            {f[l]}
+          </li>
+        ))}
+      </ul>
+    );
+    if (!compact) {
+      return (
+        <>
+          {list}
+          {quote}
+        </>
+      );
+    }
+    return (
+      <>
+        <div className="pp-actions">
+          {quote}
+          <button
+            type="button"
+            className="pp-specs-toggle"
+            aria-expanded={open}
+            aria-controls={listId}
+            data-todo={allTodo ? "" : undefined}
+            onClick={() => {
+              setSpecsOpen(open ? null : p.id);
+            }}
+          >
+            {PRODUCTS_PAGE.specsTitle[l]}
+          </button>
+        </div>
+        {list}
+      </>
+    );
+  };
 
   /** The card that rides beside a staged model. */
   const productCard = (p: Product, extra?: JSX.Element): JSX.Element => (
     <div className="pp-card">
-      <p className="kicker mono">{productKicker(p)}</p>
+      <p className="kicker mono">{phoneTodo(productKicker(p))}</p>
       <h3 className="pp-name">{p.name[l]}</h3>
-      <p className="mono pp-tag" dir="ltr">
+      <p className="mono pp-tag" dir="ltr" data-todo={todoAttr(p.tag)}>
         {p.tag}
       </p>
-      <p className="pp-lead">{p.blurb[l]}</p>
+      <p className="pp-lead" data-todo={todoAttr(p.blurb[l])}>
+        {p.blurb[l]}
+      </p>
       {extra}
       {facts(p)}
     </div>
   );
 
-  const activeBand = step === 0 ? null : (bands[phone ? step - 1 : step - 1] ?? null);
+  /* Phones (Gate 13 Part 2): the sheets STACK (see the scrolling page
+     below), so a sheet is on screen while it slides in over the docked one
+     and again when the visitor scrolls back and uncovers it. Off its own
+     section it holds the state it docks with (its first item) or the one
+     it left with (its last), never a blank or a reset card — the old
+     §4→§5 exit flipped back to "00/07" while it scrolled out. Desktop
+     keeps today's rule: off its section, nothing is lit. */
+  const order = SECTION_IDS.indexOf(activeSection);
+  const past = (id: string): boolean => order > SECTION_IDS.indexOf(id);
+  const procStop =
+    activeSection === "process"
+      ? slice
+      : phone
+        ? past("process")
+          ? PRODUCTS_PAGE.process.steps.length - 1
+          : 0
+        : -1;
+  const devShown: ProductId | null =
+    activeSection === "devices" ? staged : phone ? (past("devices") ? "galileosky" : "fmc130") : null;
+  const insideShown: ProductId | null =
+    activeSection === "inside" ? staged : past("inside") ? "galileosky10" : "fmc920";
+  const shownStep = phone && past("inside") ? insideBandCount - 1 : step;
+  /* The band a step narrates. A phone stages one device at a time, so its
+     band 0 AND its half-way band are the two intros (the engine's own
+     mapping, above) — reading `step - 1` there put every Galileosky 10
+     band one layer late and closed on "the device as it arrives". */
+  const half = insideBandCount / 2;
+  const activeBand =
+    shownStep === 0 || (phone && shownStep === half)
+      ? null
+      : (bands[phone && shownStep > half ? shownStep - 2 : shownStep - 1] ?? null);
 
   /* ── FLAT: reduced motion / no WebGL ──────────────────────────────── */
   if (flat) {
@@ -486,6 +573,202 @@ export function ProductsPage(): JSX.Element {
   const turn = phone ? S.phone.deviceTurn : S.deviceTurn;
   const band = phone ? S.phone.insideBand : S.insideBand;
   const lvh = (n: number): string => `${String(n)}lvh`;
+
+  /* ── The copy panels ─────────────────────────────────────────────────
+     Desktop: each panel rides INSIDE its own track, as before. Phones
+     (Gate 13 Part 2): the three panels are siblings of the tracks inside
+     `.pp-stack`, each placed just before its own track with net-zero
+     height (see the CSS), so each one docks as its section arrives and
+     stays docked until the whole stack ends. An incoming sheet slides up
+     OVER the docked one through the lower half and docks on top of it;
+     no sheet edge ever crosses the device in the upper half, and the
+     device swaps the moment the new sheet docks, as it already does
+     between slices. The closing CTA sheet slides over the docked stack
+     the same way, under the existing stage veil. */
+  const processPanel = (
+    <div className="pp-panel pp-panel-process" data-panel="process">
+      <div className="pp-sheet">
+        <p className="kicker mono" dir="ltr">
+          {PRODUCTS_PAGE.process.kicker}
+        </p>
+        <h2 className="pp-heading">{PRODUCTS_PAGE.process.heading[l]}</h2>
+        {compact && (
+          /* A phone sheet shows the current stop only; this row keeps
+             all four in view. */
+          <div className="pp-stop-progress" aria-hidden="true">
+            {PRODUCTS_PAGE.process.steps.map((st, i) => (
+              <span key={st.title.en} className={i <= procStop ? "on" : ""} />
+            ))}
+          </div>
+        )}
+        <ol className="pp-stops">
+          {PRODUCTS_PAGE.process.steps.map((st, i) => (
+            <li
+              className={`pp-stop${i <= procStop ? " is-on" : ""}${i === procStop ? " is-current" : ""}`}
+              key={st.title.en}
+              data-stop={i}
+            >
+              <span className="pp-stop-dot" aria-hidden="true" />
+              <span className="mono pp-stop-num" dir="ltr">
+                {String(i + 1).padStart(2, "0")}
+              </span>
+              <span className="pp-stop-title">{st.title[l]}</span>
+              <span className="pp-stop-desc">{st.desc[l]}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
+  );
+
+  const devicesPanel = (
+    <div className="pp-panel" data-panel="devices">
+      <div className={`pp-sheet${compact && specsOpen !== null ? " is-open" : ""}`}>
+        <h2 className="pp-heading">{PRODUCTS_PAGE.switchLabel[l]}</h2>
+        <nav className="v3-tabs" aria-label={PRODUCTS_PAGE.v3.siblingTabsLabel[l]}>
+          {(["fmc130", "galileosky"] as ProductId[]).map((id) => {
+            const p = product(id);
+            if (p === undefined) return null;
+            return (
+              <a
+                key={id}
+                className={`v3-tab${devShown === id ? " is-active" : ""}`}
+                href={hrefForProduct(id)}
+                onClick={(e) => {
+                  e.preventDefault();
+                  jumpToProduct(id, tracks.current, specs);
+                }}
+              >
+                {p.name[l]}
+              </a>
+            );
+          })}
+        </nav>
+        <div className="pp-swaps">
+          {(["fmc130", "galileosky"] as ProductId[]).map((id) => {
+            const p = product(id);
+            if (p === undefined) return null;
+            const on = devShown === id;
+            return (
+              <div className={`pp-swap${on ? " is-on" : ""}`} key={id} aria-hidden={!on}>
+                {productCard(p)}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+
+  const insidePanel = !phone ? (
+    /* DESKTOP: ONE centered card — step counter, progress, the narrated
+       part, one line about it, and which device it belongs to. The two
+       devices stand in the free columns either side (PairStage fits them
+       to this card's measured edges). The product's bullets and quote
+       button live in §5's CTA. */
+    <div className="pp-panel pp-panel-center" data-panel="inside">
+      <div className="pp-sheet pair-card" ref={pairCardRef}>
+        <h2 className="sr-only">{PRODUCTS_PAGE.pair.heading[l]}</h2>
+        <div className="pair-step" key={`band-${String(step)}`}>
+          <p className="pair-step-kicker mono" dir="ltr">
+            {PRODUCTS_PAGE.pair.kicker} · {String(step).padStart(2, "0")}/
+            {String(insideBandCount - 1).padStart(2, "0")}
+          </p>
+          <div className="pair-progress" aria-hidden="true">
+            {Array.from({ length: insideBandCount }, (_, i) => (
+              <span key={i} className={i <= step ? "on" : ""} />
+            ))}
+          </div>
+          <p className="pair-step-title">
+            {quietTodo(
+              activeBand === null ? PRODUCTS_PAGE.pair.introTitle[l] : activeBand.callout.desc[l],
+            )}
+          </p>
+          {activeBand === null ? (
+            /* The intro line is prose in the page's language — NOT the
+               LTR mono tag line (in Arabic that put the full stop at the
+               wrong end). */
+            <p className="pair-step-desc">{PRODUCTS_PAGE.pair.introDesc[l]}</p>
+          ) : (
+            <p className="pair-step-sub mono" dir="ltr">
+              {quietTodo(`${activeBand.callout.tag} · ${activeBand.callout.spec}`)}
+            </p>
+          )}
+        </div>
+        <p className="pair-card-product">
+          {activeBand === null ? (
+            <span className="pair-card-name">
+              {(["fmc920", "galileosky10"] as ProductId[])
+                .map((id) => product(id)?.name[l] ?? "")
+                .join(" · ")}
+            </span>
+          ) : (
+            <>
+              <span className="kicker mono" dir="ltr">
+                {(() => {
+                  const p = product(activeBand.owner);
+                  return p === undefined ? "" : quietTodo(productKicker(p));
+                })()}
+              </span>
+              <span className="pair-card-name">{product(activeBand.owner)?.name[l] ?? ""}</span>
+            </>
+          )}
+        </p>
+      </div>
+    </div>
+  ) : (
+    <div className="pp-panel" data-panel="inside">
+      <div className="pp-sheet">
+        <h2 className="pp-heading">{PRODUCTS_PAGE.pair.heading[l]}</h2>
+        <div className="pair-step" key={`band-${String(shownStep)}`}>
+          <p className="pair-step-kicker mono" dir="ltr">
+            {PRODUCTS_PAGE.pair.kicker} · {String(shownStep).padStart(2, "0")}/
+            {String(insideBandCount - 1).padStart(2, "0")}
+          </p>
+          <p className="pair-step-title">
+            {activeBand === null ? PRODUCTS_PAGE.pair.introTitle[l] : activeBand.callout.desc[l]}
+          </p>
+          {activeBand === null ? (
+            /* Prose in the page's language, as on desktop (Gate 13 Part 2):
+               the LTR mono tag line laid the Arabic intro out left to
+               right. */
+            <p className="pair-step-desc">{PRODUCTS_PAGE.pair.introDesc[l]}</p>
+          ) : (
+            <p className="pair-step-sub mono" dir="ltr">
+              {phoneTodo(`${activeBand.callout.tag} · ${activeBand.callout.spec}`)}
+            </p>
+          )}
+          <div className="pair-progress" aria-hidden="true">
+            {Array.from({ length: insideBandCount }, (_, i) => (
+              <span key={i} className={i <= shownStep ? "on" : ""} />
+            ))}
+          </div>
+        </div>
+        {/* Which device the current band belongs to — its name and the
+            quote button on one row — and the sibling, which a phone shows
+            as its baked poster (never two live models). */}
+        <div className="pp-swaps">
+          {(["fmc920", "galileosky10"] as ProductId[]).map((id) => {
+            const p = product(id);
+            if (p === undefined) return null;
+            const on = insideShown === id;
+            return (
+              <div className={`pp-swap${on ? " is-on" : ""}`} key={id} aria-hidden={!on}>
+                <div className="pp-card pp-card-row">
+                  <h3 className="pp-name">{p.name[l]}</h3>
+                  {facts(p, false)}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <p className="pp-sibling-note">
+          {PRODUCTS_PAGE.pair.siblingLabel[l]} ·{" "}
+          {product(insideShown === "fmc920" ? "galileosky10" : "fmc920")?.name[l] ?? ""}
+        </p>
+      </div>
+    </div>
+  );
 
   return (
     <div className="page page-products pp" ref={root}>
@@ -551,6 +834,12 @@ export function ProductsPage(): JSX.Element {
         <p className="lead reveal">{PRODUCTS_PAGE.lead[l]}</p>
       </section>
 
+      {/* ── 2–4 · the three 3D sections ─────────────────────────────
+          A plain, UNPOSITIONED wrapper (the engine reads each track's
+          offsetTop, which a positioned wrapper would rebase): on phones it
+          is the sticky containing block the stacked panels share. */}
+      <div className="pp-stack">
+      {phone && processPanel}
       {/* ── 2 · process (V1, vertical) ────────────────────────────── */}
       <div
         className="pp-track"
@@ -559,34 +848,10 @@ export function ProductsPage(): JSX.Element {
         style={{ height: lvh(S.pin + stop * 4) }}
       >
         {stageBand(PRODUCTS_PAGE.process.heading[l])}
-        <div className="pp-panel pp-panel-process">
-          <div className="pp-sheet">
-          <p className="kicker mono" dir="ltr">
-            {PRODUCTS_PAGE.process.kicker}
-          </p>
-          <h2 className="pp-heading">{PRODUCTS_PAGE.process.heading[l]}</h2>
-          <ol className="pp-stops">
-            {PRODUCTS_PAGE.process.steps.map((st, i) => (
-              <li
-                className={`pp-stop${
-                  activeSection === "process" && slice >= i ? " is-on" : ""
-                }${activeSection === "process" && slice === i ? " is-current" : ""}`}
-                key={st.title.en}
-                data-stop={i}
-              >
-                <span className="pp-stop-dot" aria-hidden="true" />
-                <span className="mono pp-stop-num" dir="ltr">
-                  {String(i + 1).padStart(2, "0")}
-                </span>
-                <span className="pp-stop-title">{st.title[l]}</span>
-                <span className="pp-stop-desc">{st.desc[l]}</span>
-              </li>
-            ))}
-          </ol>
-          </div>
-        </div>
+        {!phone && processPanel}
       </div>
 
+      {phone && devicesPanel}
       {/* ── 3 · devices (V3) ──────────────────────────────────────── */}
       <div
         className="pp-track"
@@ -595,45 +860,10 @@ export function ProductsPage(): JSX.Element {
         style={{ height: lvh(S.pin + turn * 2) }}
       >
         {stageBand(PRODUCTS_PAGE.switchLabel[l], PRODUCTS_PAGE.v3.cue[l])}
-        <div className="pp-panel">
-          <div className="pp-sheet">
-          <h2 className="pp-heading">{PRODUCTS_PAGE.switchLabel[l]}</h2>
-          <nav className="v3-tabs" aria-label={PRODUCTS_PAGE.v3.siblingTabsLabel[l]}>
-            {(["fmc130", "galileosky"] as ProductId[]).map((id) => {
-              const p = product(id);
-              if (p === undefined) return null;
-              const on = activeSection === "devices" && staged === id;
-              return (
-                <a
-                  key={id}
-                  className={`v3-tab${on ? " is-active" : ""}`}
-                  href={hrefForProduct(id)}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    jumpToProduct(id, tracks.current, specs);
-                  }}
-                >
-                  {p.name[l]}
-                </a>
-              );
-            })}
-          </nav>
-          <div className="pp-swaps">
-            {(["fmc130", "galileosky"] as ProductId[]).map((id) => {
-              const p = product(id);
-              if (p === undefined) return null;
-              const on = activeSection === "devices" && staged === id;
-              return (
-                <div className={`pp-swap${on ? " is-on" : ""}`} key={id} aria-hidden={!on}>
-                  {productCard(p)}
-                </div>
-              );
-            })}
-          </div>
-          </div>
-        </div>
+        {!phone && devicesPanel}
       </div>
 
+      {phone && insidePanel}
       {/* ── 4 · inside (V2, the teardown pair) ────────────────────── */}
       <div
         className="pp-track"
@@ -642,112 +872,8 @@ export function ProductsPage(): JSX.Element {
         style={{ height: lvh(S.pin + band * insideBandCount) }}
       >
         {stageBand(PRODUCTS_PAGE.pair.heading[l], PRODUCTS_PAGE.pair.cue[l])}
-        {!phone ? (
-          /* DESKTOP: ONE centered card — step counter, progress, the
-             narrated part, one line about it, and which device it belongs
-             to. The two devices stand in the free columns either side
-             (PairStage fits them to this card's measured edges). The
-             product's bullets and quote button live in §5's CTA. */
-          <div className="pp-panel pp-panel-center">
-            <div className="pp-sheet pair-card" ref={pairCardRef}>
-              <h2 className="sr-only">{PRODUCTS_PAGE.pair.heading[l]}</h2>
-              <div className="pair-step" key={`band-${String(step)}`}>
-                <p className="pair-step-kicker mono" dir="ltr">
-                  {PRODUCTS_PAGE.pair.kicker} · {String(step).padStart(2, "0")}/
-                  {String(insideBandCount - 1).padStart(2, "0")}
-                </p>
-                <div className="pair-progress" aria-hidden="true">
-                  {Array.from({ length: insideBandCount }, (_, i) => (
-                    <span key={i} className={i <= step ? "on" : ""} />
-                  ))}
-                </div>
-                <p className="pair-step-title">
-                  {quietTodo(
-                    activeBand === null
-                      ? PRODUCTS_PAGE.pair.introTitle[l]
-                      : activeBand.callout.desc[l],
-                  )}
-                </p>
-                {activeBand === null ? (
-                  /* The intro line is prose in the page's language — NOT
-                     the LTR mono tag line (in Arabic that put the full
-                     stop at the wrong end). */
-                  <p className="pair-step-desc">{PRODUCTS_PAGE.pair.introDesc[l]}</p>
-                ) : (
-                  <p className="pair-step-sub mono" dir="ltr">
-                    {quietTodo(`${activeBand.callout.tag} · ${activeBand.callout.spec}`)}
-                  </p>
-                )}
-              </div>
-              <p className="pair-card-product">
-                {activeBand === null ? (
-                  <span className="pair-card-name">
-                    {(["fmc920", "galileosky10"] as ProductId[])
-                      .map((id) => product(id)?.name[l] ?? "")
-                      .join(" · ")}
-                  </span>
-                ) : (
-                  <>
-                    <span className="kicker mono" dir="ltr">
-                      {(() => {
-                        const p = product(activeBand.owner);
-                        return p === undefined ? "" : quietTodo(productKicker(p));
-                      })()}
-                    </span>
-                    <span className="pair-card-name">{product(activeBand.owner)?.name[l] ?? ""}</span>
-                  </>
-                )}
-              </p>
-            </div>
-          </div>
-        ) : (
-        <div className="pp-panel">
-          <div className="pp-sheet">
-          <h2 className="pp-heading">{PRODUCTS_PAGE.pair.heading[l]}</h2>
-          <div className="pair-step" key={`band-${String(step)}`}>
-            <p className="pair-step-kicker mono" dir="ltr">
-              {PRODUCTS_PAGE.pair.kicker} · {String(step).padStart(2, "0")}/
-              {String(insideBandCount - 1).padStart(2, "0")}
-            </p>
-            <p className="pair-step-title">
-              {activeBand === null
-                ? PRODUCTS_PAGE.pair.introTitle[l]
-                : activeBand.callout.desc[l]}
-            </p>
-            <p className="pair-step-sub mono" dir="ltr">
-              {activeBand === null
-                ? PRODUCTS_PAGE.pair.introDesc[l]
-                : `${activeBand.callout.tag} · ${activeBand.callout.spec}`}
-            </p>
-            <div className="pair-progress" aria-hidden="true">
-              {Array.from({ length: insideBandCount }, (_, i) => (
-                <span key={i} className={i <= step ? "on" : ""} />
-              ))}
-            </div>
-          </div>
-          {/* Which device the current band belongs to — and, on phones,
-              the sibling as its baked poster (never two live models). */}
-          <div className="pp-swaps">
-            {(["fmc920", "galileosky10"] as ProductId[]).map((id) => {
-              const p = product(id);
-              if (p === undefined) return null;
-              const on = staged === id && activeSection === "inside";
-              return (
-                <div className={`pp-swap${on ? " is-on" : ""}`} key={id} aria-hidden={!on}>
-                  {productCard(p)}
-                </div>
-              );
-            })}
-          </div>
-          {phone && (
-            <p className="pp-sibling-note">
-              {PRODUCTS_PAGE.pair.siblingLabel[l]} ·{" "}
-              {product(staged === "fmc920" ? "galileosky10" : "fmc920")?.name[l] ?? ""}
-            </p>
-          )}
-          </div>
-        </div>
-        )}
+        {!phone && insidePanel}
+      </div>
       </div>
 
       {/* ── 5 · CTA ───────────────────────────────────────────────── */}
@@ -786,6 +912,37 @@ function quietTodo(text: string): JSX.Element | string {
           {piece !== "" && <span className={i > 0 ? "todo-text" : undefined}>{piece}</span>}
         </span>
       ))}
+    </>
+  );
+}
+
+/* Phones (Gate 13 Part 2): a raw "[TODO]" is hidden by DISPLAY ONLY. The
+   string stays in the content source, in the DOM and on desktop; the
+   phone CSS hides what these mark.
+    · A string that OPENS with the placeholder is wholly placeholder — its
+      element carries `data-todo` (`todoAttr`).
+    · A mixed string keeps its real part; the placeholder part, with the
+      separator that joins it (" · ", " // "), goes in a `.todo-part` span
+      ("FRONT HOUSING · [TODO] SPEC" reads "FRONT HOUSING" on a phone). */
+const TODO_MARK = "[TODO]";
+
+function isTodo(text: string): boolean {
+  return text.trimStart().startsWith(TODO_MARK);
+}
+
+function todoAttr(text: string): "" | undefined {
+  return isTodo(text) ? "" : undefined;
+}
+
+function phoneTodo(text: string): JSX.Element | string {
+  const at = text.indexOf(TODO_MARK);
+  if (at <= 0) return text;
+  const joint = /\s*(?:·|\/\/)?\s*$/.exec(text.slice(0, at));
+  const cut = joint === null ? at : at - joint[0].length;
+  return (
+    <>
+      {text.slice(0, cut)}
+      <span className="todo-part">{text.slice(cut)}</span>
     </>
   );
 }

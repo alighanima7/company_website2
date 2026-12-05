@@ -2013,26 +2013,35 @@ a.v3-tab:focus-visible {
   .stage-band {
     align-content: start;
   }
+  /* Gate 13 Part 2: below the top chrome (brand and toggles end 58px +
+     the notch inset down), not inside the iOS status-bar band. */
   .stage-cue {
-    margin-top: clamp(12px, 4lvh, 40px);
+    margin-top: calc(66px + env(safe-area-inset-top));
     margin-bottom: 0;
   }
-  /* A BOTTOM sheet, done with a sticky TOP OFFSET rather than
-     `bottom: 0`. The panel's flow position is the band's top (the
-     -100lvh margin), so it is always ABOVE the viewport once the section
-     is pinned — and sticky-bottom only holds an element that would
-     otherwise fall BELOW the viewport, so it simply scrolled away
-     (measured: §4's panel vanished entirely, §3's rode the nav).
-     Offsetting the top by 54lvh parks its 46lvh box against the
-     viewport's foot and leaves the upper 54lvh for the model, where the
-     phone camera rig already puts it. */
+  /* THE STACK (Gate 13 Part 2). A BOTTOM sheet, docked with a sticky TOP
+     offset (sticky-bottom only holds an element that would otherwise fall
+     BELOW the viewport — measured, §4's panel once vanished entirely).
+     Each panel sits just before its own track inside `.pp-stack` with
+     net-zero height (the negative bottom margin gives its height back),
+     so its flow top is its section's top and it docks at 50lvh as the
+     section arrives. Its containing block is the whole stack, so a docked
+     panel HOLDS until the stack ends: the next section's panel slides up
+     OVER it through the lower half and docks on top, and no sheet edge
+     ever crosses the device above (the old exits sliced it for ~520–560px
+     of scroll). Sticky clamps the MARGIN box, which the negative margin
+     shrinks to the panel's top edge, so at the very end the panels ride
+     up exactly behind the CTA sheet, never into the stage.
+     z-index 1: above the transparent bands (whose drag surface reaches
+     54% of the band, over the sheet's top edge) and, by document order,
+     below the CTA sheet that closes the stack. Full height to the foot:
+     the tab bar floats over the sheet and the content clears it by
+     padding. */
   .pp-panel {
+    z-index: 1;
     width: auto;
-    margin-inline: 0;
-    margin-top: -100lvh;
-    /* Stops 76px short of the viewport foot — the bottom tab bar lives
-       there and would otherwise sit over the sheet's last lines. */
-    height: calc(50lvh - 76px);
+    height: 50lvh;
+    margin: 0 0 -50lvh;
     top: 50lvh;
     align-content: stretch;
     justify-items: stretch;
@@ -2040,17 +2049,29 @@ a.v3-tab:focus-visible {
   .pp-sheet {
     height: 100%;
     align-content: start;
+    gap: 8px;
+    border-bottom: 0;
     border-radius: 18px 18px 0 0;
-    padding: 14px 16px calc(12px + env(safe-area-inset-bottom));
+    padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
     overflow: hidden;
-    /* Opaque enough that the spec flow can never read through it onto the
-       transparent stage above. */
+    /* Opaque, so no copy can read through onto the stage — and so the
+       backdrop blur buys nothing here while costing a pass per stacked
+       sheet on the integrated GPU. */
     background: var(--panel-grad-block), var(--bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  /* An open "Specifications" list may outgrow the sheet; only then does
+     the sheet scroll (a scrollable sheet would otherwise catch every
+     page drag that starts on it). */
+  .pp-sheet.is-open {
+    overflow-y: auto;
   }
   .pp-panel-process {
     width: auto;
   }
   .pp-heading {
+    margin: 0;
     font-size: 19px;
   }
   .pp-name {
@@ -2061,50 +2082,149 @@ a.v3-tab:focus-visible {
     font-size: 13px;
     line-height: 1.6;
   }
-  .pp-stops {
-    gap: 8px;
+  .pp-features {
+    margin: 0;
   }
-  /* §2 carries the most in its sheet (a heading plus four stops), so its
-     heading runs a size down on phones — without it stop 04's sentence
-     was clipped by the sheet's own overflow. */
-  [data-section="process"] .pp-heading {
+  .pp-features[hidden] {
+    display: none;
+  }
+
+  /* §2: the CURRENT stop only — number, title, sentence — under a
+     four-step progress row (the old sheet listed all four and clipped
+     40–110px at 360x740). The dots and their line are the desktop rail's. */
+  [data-panel="process"] .pp-heading {
     font-size: 17px;
     line-height: 1.3;
   }
-  .pp-stop-desc {
-    font-size: 12px;
+  .pp-stop-progress {
+    display: flex;
+    gap: 6px;
+    margin: 2px 0;
   }
-  .pair-step {
-    min-height: 86px;
-    margin-top: 10px;
-    padding-top: 10px;
+  .pp-stop-progress span {
+    flex: 1 1 0;
+    height: 3px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--signal) 18%, transparent);
+    transition: background-color 0.3s ease;
   }
-  /* A phone sheet cannot carry a section heading, a step card AND a full
-     product card — measured: §4 clipped its last two feature lines. The
-     step card IS the narration there, so the product card keeps only its
-     name and its CTA. */
-  [data-section="inside"] .pp-swap .kicker,
-  [data-section="inside"] .pp-swap .pp-tag,
-  [data-section="inside"] .pp-swap .pp-lead,
-  [data-section="inside"] .pp-swap .pp-features {
+  .pp-stop-progress span.on {
+    background: var(--signal);
+  }
+  .pp-stops {
+    margin: 0;
+  }
+  .pp-stops::before,
+  .pp-stop-dot {
     display: none;
   }
-  [data-section="inside"] .pp-name {
+  .pp-stop {
+    display: none;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 2px;
+  }
+  .pp-stop.is-current {
+    display: grid;
+    opacity: 1;
+  }
+  .pp-stop-desc {
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+
+  /* §3: kicker, name, then the quote button and a "Specifications"
+     disclosure on ONE row; the feature lines open beneath it. */
+  .pp-swap {
+    gap: 6px;
+  }
+  .pp-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 16px;
+    margin-top: 2px;
+  }
+  .pp-actions .pp-quote,
+  .pp-card-row .pp-quote {
+    margin-top: 0;
+  }
+  .pp-specs-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 2px;
+    border: 0;
+    background: none;
+    color: var(--dim);
+    font: inherit;
+    font-size: 12.5px;
+    text-decoration: underline dotted;
+    text-underline-offset: 4px;
+    cursor: pointer;
+  }
+  /* Physical sides on purpose: a down/up chevron does not mirror. */
+  .pp-specs-toggle::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    margin-top: -3px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    rotate: 45deg;
+  }
+  .pp-specs-toggle[aria-expanded="true"]::after {
+    margin-top: 3px;
+    rotate: -135deg;
+  }
+  .pp-specs-toggle:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  /* §4: the step card, then the device's name and its quote button on
+     one row (the step card IS the narration; the device's bullets live in
+     §5's CTA), then the sibling note. */
+  .pair-step {
+    min-height: 0;
+    margin-top: 2px;
+    padding-top: 8px;
+    gap: 5px;
+  }
+  .pp-card-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+  }
+  .pp-card-row .pp-name {
     font-size: 17px;
   }
-  /* §2's four stops: every dot stays (the line is the point), but only
-     the CURRENT stop spends height on its sentence. Keying this on
-     `.is-on` showed every stop reached so far, and by stop 03 the sheet
-     had pushed 03 and 04 out of its own overflow — measured in the phone
-     frames. */
-  .pp-stop-desc {
-    display: none;
-  }
-  .pp-stop.is-current .pp-stop-desc {
-    display: block;
+  .pp-sibling-note {
+    margin: 0;
   }
   .pp-flat-row {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 767px) {
+  /* The bottom tab bar sits 10px + the home-bar inset off the foot and is
+     up to 77px tall (the EN labels wrap to two lines): the sheet's
+     content stops 9px above it in EN, 22px in AR. */
+  .pp-sheet {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+  /* Raw "[TODO]" placeholders are hidden on phones by DISPLAY ONLY (Gate
+     13 Part 2): the strings stay in the content source, in the DOM and
+     on desktop. ProductsPage marks a wholly-placeholder element
+     `data-todo` and wraps a mixed string's placeholder part in
+     `.todo-part`. */
+  .page [data-todo],
+  .page .todo-part {
+    display: none;
   }
 }
 
@@ -2422,6 +2542,28 @@ a:focus-visible {
   }
   .pair-sibling-tag {
     padding: 14px 16px;
+  }
+  /* Gate 13 Part 2 — the 44px floor for what still fell short in the
+     phone frames: every button (38–42px), the form inputs (42px), and two
+     links whose LOOK must not change — the brand (a 32px plate) and the
+     footer's phone and e-mail (11px text). Those two grow their hit area
+     with padding and give the same space back as a negative margin, so
+     nothing around them moves. */
+  .btn {
+    min-height: 44px;
+  }
+  .field input,
+  .field select {
+    min-height: 44px;
+  }
+  .hud-brand {
+    padding-block: 6px;
+    margin-block: -6px;
+  }
+  .footer-links a {
+    display: inline-block;
+    padding-block: 13px;
+    margin-block: -13px;
   }
 
   .theme-toggle,
@@ -3198,6 +3340,46 @@ body[data-hero-band] .hud-brand-name {
   margin: 4px 0 0;
 }
 .fleet-links .btn { min-height: 44px; }
+/* The folded block (live card on phones ≤760px tall, Gate 13 Part 2): the
+   SAMPLE DATA badge stays on its row as the toggle, a 44px target; the
+   note and the rows open together. */
+.fleet-sample-note[hidden],
+.fleet-rows[hidden] {
+  display: none;
+}
+.fleet-sample-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0;
+  padding-inline-end: 4px;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  cursor: pointer;
+}
+/* Physical sides on purpose: a down/up chevron does not mirror. Logical
+   ones turned it into a sideways arrow in Arabic. */
+.fleet-sample-toggle::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  rotate: 45deg;
+}
+.fleet-sample-toggle[aria-expanded="true"]::after {
+  margin-top: 3px;
+  rotate: -135deg;
+}
+.fleet-sample-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
 
 /* The stop rail: eight 44px buttons along the pin's foot. On the page's
    own ground, so it carries a near-opaque backing of the canvas colour
@@ -3334,8 +3516,9 @@ body[data-hero-band] .hud-brand-name {
 
 /* Phones: the bus owns the upper half (the phone camera tilt), the card
    is a compact sheet above the rail, the rail above the bottom tab bar.
-   One sentence of body (clamped), two sample rows; the badge + note
-   stay. */
+   The whole body sentence, two sample rows; the badge always stays (on
+   phones ≤760px tall it is the fold's toggle, the note opens with the
+   rows). */
 @media (max-width: 767px) {
   .fleet-head {
     max-width: none;
@@ -3347,28 +3530,46 @@ body[data-hero-band] .hud-brand-name {
     justify-items: stretch;
     padding: 0 10px calc(152px + env(safe-area-inset-bottom));
   }
+  /* Gate 13 Part 2: the WHOLE sentence — the old 2-line clamp hid 20–41px
+     of it behind "…" — paid for with tighter spacing and the repeated top
+     row (below), so the bus keeps its band above the card (targets ≥190px
+     at 360x740 with SAMPLE DATA folded, ≥234 at 390x844, ≥300 at
+     430x932; check-phone asserts them). */
   .fleet-card {
     width: auto;
-    gap: 7px;
-    padding: 14px 16px;
+    gap: 5px;
+    padding: 10px 14px;
     border-radius: 18px;
   }
   .fleet-title { font-size: 18px; }
   .fleet-body {
-    font-size: 13px;
-    line-height: 1.6;
+    font-size: 12.5px;
+    line-height: 1.5;
   }
   /* Compact sheet only — the static cards (reduced motion) keep every
-     word and every row. */
-  .fleet-pin .fleet-body {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
+     row. */
   .fleet-pin .fleet-row:nth-child(3) { display: none; }
-  .fleet-row { font-size: 12.5px; padding: 4px 0; }
+  /* The live card's top row repeats what sits right beside it on a phone:
+     the count is the compact rail's, and the tag names the part the bus's
+     own label chip already points at. Visually hidden, so screen readers
+     still hear it (the .sr-only recipe); the bus keeps those ~21px. */
+  .fleet-pin .fleet-card-top {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+  .fleet-sample { padding: 6px 10px 2px; }
+  .fleet-sample.is-shut { padding-block: 0; }
+  .fleet-rows { margin-top: 4px; }
+  .fleet-row { font-size: 12.5px; padding: 3px 0; }
   .fleet-sample-head { font-size: 10.5px; }
+  .fleet-links { margin-top: 0; }
   .fleet-links .btn { padding: 8px 14px; font-size: 12.5px; }
   .fleet-rail {
     inset-inline: 10px;

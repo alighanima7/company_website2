@@ -455,6 +455,8 @@ try {
     }
 
     // Phones: unchanged — one live device, sibling as its poster note.
+    // (Gate 13 Part 2: the phone sheets stack OUTSIDE their tracks, keyed
+    // by data-panel; desktop panels stay inside them.)
     const phone = await open(390, 844);
     const secs = await read(phone, SECTIONS);
     const inside = secs.find((s) => s.id === "inside");
@@ -466,7 +468,7 @@ try {
       phone,
       `({ pair: window.__pair !== undefined, card: document.querySelector('.pair-card') !== null,
          note: document.querySelector('.pp-sibling-note') !== null,
-         sheet: document.querySelector('[data-section=inside] .pp-sheet .pair-step') !== null })`,
+         sheet: document.querySelector('[data-section=inside] .pp-sheet .pair-step, [data-panel=inside] .pp-sheet .pair-step') !== null })`,
     );
     verdict(
       !ph.pair && !ph.card && ph.note && ph.sheet,

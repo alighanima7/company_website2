@@ -1,6 +1,6 @@
 import { clamp01, dampK, motionState, phase } from "./motion";
 import { FLAGS, timedCall } from "./perf/probe";
-import { viewport } from "./responsive";
+import { MOBILE_MAX_PX, viewport } from "./responsive";
 
 /**
  * Home Act 3 — the connected-bus tour (Gate 12). A route-scoped scroll
@@ -17,7 +17,8 @@ import { viewport } from "./responsive";
  *    React subscribers when it CHANGES (eight renders for a full pass) —
  *    the card's content swap and the rail's state — and the head fade
  *    (Gate 13): the OPACITY of the three head lines, written only inside
- *    their fade window under the top chrome and only when it moves. No
+ *    their fade window under the top chrome (on phones, above the docked
+ *    card) and only when it moves. No
  *    transform is ever written; the card rides `position: sticky`
  *    (native scroll).
  *
@@ -44,7 +45,9 @@ export const FLEET_SHOW = {
   /** Gate 13 — the head fade. The head (kicker, h2, lead) scrolls with
    *  the page while the chrome is fixed, so each line reaches opacity 0
    *  when its top is `headGap` px below the top chrome's bottom edge,
-   *  fading over the `headFade` px of scroll before that. */
+   *  fading over the `headFade` px of scroll before that. On phones the
+   *  line is the docked card's top instead (Part 2): the head is gone
+   *  before it reaches the band where the bus draws in. */
   headGap: 12,
   headFade: 36,
 } as const;
@@ -188,7 +191,11 @@ export function attachFleetTour(
      (1 = no inline style). */
   let headTops: number[] = [];
   let chromeLine = 0;
+  /* Where a head line reaches opacity 0, viewport px: the chrome line on
+     tablet/desktop; on phones the docked card's top (see measure()). */
+  let fadeLine = 0;
   const headOp: number[] = head.map(() => 1);
+  const card = pin.querySelector<HTMLElement>(".fleet-card");
 
   /* Writes only when a line's opacity moves by ≥ 1/64 or lands on an end,
      so outside the fade window (fully shown or fully gone) nothing is
@@ -216,7 +223,7 @@ export function attachFleetTour(
        function of scrollY from cached tops — exact at any scroll speed. */
     for (let i = 0; i < head.length; i += 1) {
       const top = headTops[i] ?? Infinity;
-      writeHead(i, clamp01((top - y - chromeLine) / FLEET_SHOW.headFade));
+      writeHead(i, clamp01((top - y - fadeLine) / FLEET_SHOW.headFade));
     }
   });
 
@@ -233,6 +240,17 @@ export function attachFleetTour(
     runwayTop = docTop(runway);
     vh = Math.max(1, window.innerHeight);
     chromeLine = topChromeBottom() + FLEET_SHOW.headGap;
+    /* Phones (Gate 13 Part 2): the card docks at the pin's foot and the
+       bus owns the band above it, so a head line must be gone BEFORE it
+       rises into that band — it passed over the drawing bus during the
+       entry. Its line is the docked card's top, i.e. the bus band's lower
+       edge; `offsetTop` inside the sticky pin is exactly that docked
+       viewport position. (Width read directly, as productSections does:
+       the viewport snapshot updates after this resize handler.) */
+    fadeLine =
+      window.innerWidth <= MOBILE_MAX_PX && card !== null
+        ? Math.max(chromeLine, card.offsetTop)
+        : chromeLine;
     headTops = head.map(docTop);
     onScroll();
   };
@@ -252,6 +270,9 @@ export function attachFleetTour(
   const root = section.parentElement;
   const ro = typeof ResizeObserver === "function" && root !== null ? new ResizeObserver(measure) : null;
   if (ro !== null && root !== null) ro.observe(root);
+  /* The card's height follows its stop's text, so its docked top (the
+     phone fade line) moves on a stop crossing — never per scroll event. */
+  if (ro !== null && card !== null) ro.observe(card);
 
   if (!FLAGS.noscroll) window.addEventListener("scroll", onScroll, { passive: true });
   window.addEventListener("resize", measure);

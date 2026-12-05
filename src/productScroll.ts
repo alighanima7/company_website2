@@ -73,6 +73,11 @@ export const PRODUCTS_SHOW = {
     margin: 0.02,
     /** The stretch of scroll (stage fraction) the fade runs over. */
     ramp: 0.05,
+    /** Phones only (Gate 13 Part 2): the 3D sections' sheets STACK, so
+     *  the device swaps in full view the moment an incoming sheet docks.
+     *  The stage dips to 0 exactly at that seam and is back to 1 this far
+     *  (stage fraction) either side of it — ~84px of scroll at 390x844. */
+    seam: 0.05,
     desktop: {
       scene: { top: 0.12, bottom: 0.8 },
       pair: { top: 0.32, bottom: 0.69 },
@@ -125,6 +130,11 @@ export const pairLayout = {
   /** The rail's box; railR <= railL means "no rail". */
   railL: 0,
   railR: 0,
+  /** Its vertical edges too (Gate 13 Part 2) — the rail is fixed and
+   *  vertically centred, so they are scroll-invariant as well. Read per
+   *  frame by Tracker, which keeps its callout chips off the rail. */
+  railT: 0,
+  railB: 0,
 };
 
 const DAMP_BASE_POINTER = 0.0001; // remaining fraction after exactly 1s

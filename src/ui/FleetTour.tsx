@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { JSX } from "react";
 
 import { FLEET_TOUR } from "../content";
@@ -57,18 +57,72 @@ export function FleetTour({ live }: { live: boolean }): JSX.Element {
 
 const pad2 = (n: number): string => String(n).padStart(2, "0");
 
-/** The illustrative-values block. The badge + note are on EVERY render of
- *  it — the values must never be readable without the disclaimer. */
-function SampleBlock({ stop, l }: { stop: FleetStop; l: Locale }): JSX.Element {
+/* Gate 13 Part 2 (owner decision): on phones ≤760px tall the live card
+   folds the SAMPLE DATA block into its labelled row, so the bus keeps its
+   band. The badge stays on that row and becomes the toggle; a tap opens
+   the note and the rows together. */
+const shortPhoneQuery =
+  typeof window === "undefined"
+    ? null
+    : window.matchMedia("(max-width: 767px) and (max-height: 760px)");
+
+function useShortPhone(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      shortPhoneQuery?.addEventListener("change", onChange);
+      return () => {
+        shortPhoneQuery?.removeEventListener("change", onChange);
+      };
+    },
+    () => shortPhoneQuery?.matches ?? false,
+    () => false,
+  );
+}
+
+/** The illustrative-values block. The badge is on EVERY render of it and
+ *  the note always travels with the rows — a value is never readable
+ *  without the disclaimer. `fold` (live card, short phones) shows the
+ *  badge alone until it is tapped open. */
+function SampleBlock({
+  stop,
+  l,
+  fold,
+}: {
+  stop: FleetStop;
+  l: Locale;
+  fold?: { open: boolean; toggle: () => void };
+}): JSX.Element {
+  const shut = fold !== undefined && !fold.open;
+  const tag = (
+    <span className="fleet-sample-tag mono" dir="ltr">
+      {FLEET_TOUR.sampleTag}
+    </span>
+  );
   return (
-    <div className="fleet-sample">
+    <div className={`fleet-sample${shut ? " is-shut" : ""}`}>
       <p className="fleet-sample-head">
-        <span className="fleet-sample-tag mono" dir="ltr">
-          {FLEET_TOUR.sampleTag}
+        {fold === undefined ? (
+          tag
+        ) : (
+          <button
+            type="button"
+            className="fleet-sample-toggle"
+            aria-expanded={fold.open}
+            aria-controls="fleet-sample-note fleet-sample-rows"
+            onClick={fold.toggle}
+          >
+            {tag}
+          </button>
+        )}
+        <span
+          className="fleet-sample-note"
+          id={fold === undefined ? undefined : "fleet-sample-note"}
+          hidden={shut}
+        >
+          {FLEET_TOUR.sampleNote[l]}
         </span>
-        <span className="fleet-sample-note">{FLEET_TOUR.sampleNote[l]}</span>
       </p>
-      <dl className="fleet-rows">
+      <dl className="fleet-rows" id={fold === undefined ? undefined : "fleet-sample-rows"} hidden={shut}>
         {stop.samples.map((row) => (
           <div className="fleet-row" key={row.label.en}>
             <dt>{row.label[l]}</dt>
@@ -96,6 +150,8 @@ function Links({ l }: { l: Locale }): JSX.Element {
 
 function FleetLive({ l }: { l: Locale }): JSX.Element {
   const phone = usePhoneLayout();
+  const short = useShortPhone();
+  const [sampleOpen, setSampleOpen] = useState(false);
   const runwayRef = useRef<HTMLDivElement | null>(null);
   const pinRef = useRef<HTMLDivElement | null>(null);
   const handle = useRef<FleetHandle | null>(null);
@@ -145,7 +201,20 @@ function FleetLive({ l }: { l: Locale }): JSX.Element {
             {stop.title[l]}
           </h3>
           <p className="fleet-body">{stop.body[l]}</p>
-          <SampleBlock stop={stop} l={l} />
+          <SampleBlock
+            stop={stop}
+            l={l}
+            fold={
+              short
+                ? {
+                    open: sampleOpen,
+                    toggle: () => {
+                      setSampleOpen((o) => !o);
+                    },
+                  }
+                : undefined
+            }
+          />
           <Links l={l} />
         </article>
 
